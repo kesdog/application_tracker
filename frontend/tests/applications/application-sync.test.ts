@@ -39,10 +39,23 @@ it('shows partial completion and review links without claiming both sources sync
  expect(wrapper.text()).toContain('1 new')
  expect(wrapper.text()).toContain('Drive sync needs attention')
  expect(wrapper.find('a[href="#/settings?tab=connections"]').exists()).toBe(true)
- expect(wrapper.find('a[href="#/settings?tab=data"]').exists()).toBe(true)
- expect(wrapper.get('details summary').text()).toContain('1 email needs review')
+ expect(wrapper.get('a[href="#/settings?tab=data&review=mail"]').text()).toContain('Review emails (1)')
  expect(wrapper.get('a[target="_blank"]').attributes('href')).toContain('#all/abc')
  expect(wrapper.emitted('changed')).toHaveLength(1)
+})
+
+it('runs a last-resort search explicitly and links to the separate publicity queue', async () => {
+ const connected = {...idle, gmail_account: 'person@example.com'}
+ vi.mocked(getApplicationSync).mockResolvedValue(connected)
+ const wrapper = mount(ApplicationSyncControl, {global}); await flushPromises()
+ vi.mocked(startApplicationSync).mockResolvedValue({...connected, id: 'publicity', state: 'COMPLETED', publicity_count: 2})
+ const search = wrapper.findAll('details').find(detail => detail.get('summary').text() === 'Sync details')!
+ expect(search.attributes('open')).toBeUndefined()
+ ;(search.element as HTMLDetailsElement).open = true
+ await search.get('button').trigger('click'); await flushPromises()
+ expect(startApplicationSync).toHaveBeenCalledWith({include_publicity: true})
+ expect(wrapper.get('a[href="#/settings?tab=data&review=publicity"]').text()).toBe('Review publicity (2)')
+ expect(wrapper.find('a[href="#/settings?tab=data&review=mail"]').exists()).toBe(false)
 })
 
 it('resumes polling an existing run and does not update an unmounted page',async()=>{
@@ -58,8 +71,10 @@ it('resumes polling an existing run and does not update an unmounted page',async
 it('shows the saved mail boundary after reopening the page',async()=>{
  vi.mocked(getApplicationSync).mockResolvedValue({...idle,gmail_checked_through:'2026-10-27T18:00:00Z'})
  const wrapper=mount(ApplicationSyncControl,{global});await flushPromises()
- expect(wrapper.text()).toContain('Gmail checked through')
- expect(wrapper.text()).toContain('Future syncs check newer mail.')
+ const details = wrapper.get('details')
+ expect(details.attributes('open')).toBeUndefined()
+ expect(details.text()).toContain('Gmail checked through')
+ expect(details.text()).toContain('Future syncs check newer mail.')
  expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
 })
 
@@ -129,4 +144,38 @@ it('does not start when the first-run status cannot be refreshed',async()=>{
  await wrapper.get('button').trigger('click');await flushPromises()
  expect(startApplicationSync).not.toHaveBeenCalled()
  expect(wrapper.get('[role=alert]').text()).toContain('Unavailable')
+})
+
+it('shows expired Gmail access outside details and offers reconnect instead of a zero-email sync', async () => {
+ vi.mocked(getApplicationSync).mockResolvedValue({...idle,state:'PARTIAL',gmail:'SETUP_REQUIRED',gmail_ready:false,
+  gmail_account:'person@example.com',gmail_message:'Google authorization expired. Reconnect Google.'})
+ const wrapper=mount(ApplicationSyncControl,{global});await flushPromises()
+ const alert=wrapper.get('[role=alert]')
+ expect(alert.text()).toContain('Google authorization expired')
+ expect(alert.element.closest('details')).toBeNull()
+ expect(wrapper.get('a[href="#/settings?tab=connections"]').text()).toBe('Reconnect Gmail')
+ expect(wrapper.text()).not.toContain('0 new')
+ expect(wrapper.text()).not.toContain('Search publicity after regular mail')
+ expect(startApplicationSync).not.toHaveBeenCalled()
+})
+
+it('rechecks Gmail access on click and stops before posting when consent has expired', async () => {
+ vi.mocked(getApplicationSync).mockResolvedValue({...idle,gmail_ready:true})
+ const wrapper=mount(ApplicationSyncControl,{global});await flushPromises()
+ vi.mocked(getApplicationSync).mockResolvedValue({...idle,gmail_ready:false,gmail_account:'person@example.com',
+  gmail_message:'Reconnect Google to read Gmail.'})
+ await wrapper.get('button').trigger('click');await flushPromises()
+ expect(startApplicationSync).not.toHaveBeenCalled()
+ expect(wrapper.get('[role=alert]').text()).toContain('Reconnect Google')
+ expect(wrapper.get('a[href="#/settings?tab=connections"]').text()).toBe('Reconnect Gmail')
+})
+
+it('shows a Gmail API setup error directly even when Google consent is still usable', async () => {
+ vi.mocked(getApplicationSync).mockResolvedValue({...idle,state:'PARTIAL',gmail:'SETUP_REQUIRED',gmail_ready:true,
+  gmail_message:'Enable the Gmail API in your Google Cloud project, then retry.'})
+ const wrapper=mount(ApplicationSyncControl,{global});await flushPromises()
+ expect(wrapper.get('[role=alert]').text()).toContain('Enable the Gmail API')
+ expect(wrapper.get('[role=alert]').element.closest('details')).toBeNull()
+ expect(wrapper.get('button').text()).toContain('Sync applications')
+ expect(wrapper.text()).not.toContain('Reconnect Gmail')
 })

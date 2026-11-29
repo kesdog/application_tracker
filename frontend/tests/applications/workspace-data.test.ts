@@ -6,7 +6,10 @@ import WorkspaceData from '../../src/components/settings/WorkspaceData.vue'
 import * as tools from '../../src/workspaceApi'
 import * as api from '../../src/api'
 
-vi.mock('../../src/workspaceApi')
+vi.mock('../../src/workspaceApi', async original => ({ ...await original<typeof import('../../src/workspaceApi')>(),
+  previewImport: vi.fn(), applyImport: vi.fn(), getTrash: vi.fn(), restoreApplication: vi.fn(), downloadBackup: vi.fn(), getMailReviews: vi.fn(),
+  saveMailSenderFilter: vi.fn(),
+}))
 vi.mock('../../src/api', () => ({ listApplications: vi.fn() }))
 beforeEach(() => vi.resetAllMocks())
 const render = () => mount(WorkspaceData, { global: { plugins: [PrimeVue] } })
@@ -57,5 +60,64 @@ it('offers full backup download without attempting to replace the active workspa
   expect(tools.downloadBackup).toHaveBeenCalledOnce()
   expect(wrapper.text()).toContain('Keep an off-device copy')
   expect(wrapper.text()).toContain('open workspace is never overwritten')
+  wrapper.unmount()
+})
+
+it('opens the email queue from its direct link and offers the full creation wizard', async () => {
+  vi.mocked(api.listApplications).mockResolvedValue([])
+  vi.mocked(tools.getMailReviews).mockResolvedValue({ total: 1, filters: [], items: [{ message_id: 'abc1', subject: 'Application received', reason: 'Review',
+    application_id: null, message_at: null, sender: null, url: 'https://mail.google.com/mail/#all/abc1' }] })
+  const wrapper = mount(WorkspaceData, { props: { openMailReview: true }, global: { plugins: [PrimeVue] } })
+  const details = wrapper.findAll('details').find(item => item.get('summary').text() === 'Review imported emails')!
+  expect(details.attributes('open')).toBeDefined()
+  await details.trigger('toggle'); await flushPromises()
+  expect(wrapper.get('a[href="#/applications/new?mailReview=abc1"]').text()).toContain('Create an application from this email')
+  expect(wrapper.get('a[target="_blank"]').text()).toBe('Application received')
+  wrapper.unmount()
+})
+
+it('adds the sender to filters and keeps the email available for application review', async () => {
+  vi.mocked(api.listApplications).mockResolvedValue([])
+  const sender = 'recruiting@example.test'
+  const item = { message_id: 'abc1', subject: 'Confirmation', reason: 'Review', application_id: null,
+    message_at: null, sender, url: 'https://mail.google.com/mail/#all/abc1' }
+  let saved = false
+  vi.mocked(tools.getMailReviews).mockImplementation(async () => ({
+    total: 1, items: [item], filters: saved ? [{ sender, kind: 'priority', built_in: false }] : [],
+  }))
+  vi.mocked(tools.saveMailSenderFilter).mockImplementation(async () => {
+    saved = true
+    return { sender, kind: 'priority' }
+  })
+  const wrapper = render()
+  await open(wrapper, 'Review imported emails')
+  await click(wrapper, 'Add to filters')
+  expect(tools.saveMailSenderFilter).toHaveBeenCalledWith('abc1', 'priority')
+  expect(wrapper.get('.review-item').text()).toContain('Priority sender')
+  expect(wrapper.find('a[href="#/applications/new?mailReview=abc1"]').exists()).toBe(true)
+  expect(wrapper.get('[role=status]').text()).toContain(sender)
+  wrapper.unmount()
+})
+
+it('keeps publicity separate and resets the email page when switching review filters', async () => {
+  vi.mocked(api.listApplications).mockResolvedValue([])
+  vi.mocked(tools.getMailReviews).mockImplementation(async (page = 1, publicity = false) => ({
+    total: publicity ? 1 : 41, page, page_size: 20, filters: [],
+    items: [{ message_id: `${publicity ? 'publicity' : 'application'}-${page}`,
+      subject: publicity ? 'Job newsletter' : `Application confirmation page ${page}`,
+      reason: 'Review', application_id: null, message_at: null, sender: null, url: 'https://example.com/mail' }],
+  }))
+  const wrapper = render()
+  await open(wrapper, 'Review imported emails')
+  await wrapper.get('nav[aria-label="emails needing review pagination"] button[aria-label="Next Page"]').trigger('click')
+  await flushPromises()
+  expect(tools.getMailReviews).toHaveBeenLastCalledWith(2, false)
+  await click(wrapper, 'Publicity')
+  expect(tools.getMailReviews).toHaveBeenLastCalledWith(1, true)
+  expect(wrapper.get('.review-item').text()).toContain('Job newsletter')
+  expect(wrapper.get('.review-item').text()).not.toContain('Application confirmation')
+  await click(wrapper, 'Application emails')
+  expect(tools.getMailReviews).toHaveBeenLastCalledWith(1, false)
+  expect(wrapper.get('.review-item').text()).toContain('Application confirmation page 1')
   wrapper.unmount()
 })

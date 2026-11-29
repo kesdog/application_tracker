@@ -6,16 +6,20 @@ import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import InputNumber from 'primevue/inputnumber'
 import { getApplicationSync, startApplicationSync, type ApplicationSyncStatus } from '../../api'
+import { mailReviewListHref, publicityReviewHref } from '../../workspaceApi'
 
 const emit = defineEmits<{ changed: [] }>()
 const result = ref<ApplicationSyncStatus | null>(null)
 const starting = ref(false)
 const error = ref('')
 const initialDialog = ref(false)
+const initialPublicity = ref(false)
 const lookbackMonths = ref<number | null>(3)
 const choiceAccount = ref<string | null>(null)
 const id = useId()
 const busy = computed(() => starting.value || result.value?.state === 'RUNNING')
+const gmailUnavailable = computed(() => result.value?.gmail_ready === false)
+const gmailProblem = computed(() => gmailUnavailable.value || ['SETUP_REQUIRED', 'FAILED'].includes(result.value?.gmail ?? ''))
 let timer: ReturnType<typeof setTimeout> | undefined
 let disposed = false
 let version = 0
@@ -38,7 +42,7 @@ async function load() {
     if (result.value?.state === 'RUNNING') timer = setTimeout(() => void load(), 2000)
   }
 }
-async function sync(months?: number | null) {
+async function sync(months?: number | null, includePublicity = false) {
   if (busy.value) return
   clearTimeout(timer)
   const current = ++version
@@ -48,14 +52,25 @@ async function sync(months?: number | null) {
     const status = await getApplicationSync()
     if (disposed || current !== version) return
     if (status.state === 'RUNNING') { accept(status); return }
+    if (status.gmail_ready === false) {
+      result.value = status; initialDialog.value = false
+      return
+    }
+    if (includePublicity && result.value?.gmail_account !== status.gmail_account) {
+      result.value = status
+      error.value = t("The Google account changed. Choose the search again.")
+      return
+    }
     if (status.initial_scan_required && (months === undefined || choiceAccount.value !== (status.gmail_account ?? null))) {
       result.value = status; choiceAccount.value = status.gmail_account ?? null
-      lookbackMonths.value = 3; initialDialog.value = true; return
+      lookbackMonths.value = 3; initialPublicity.value = includePublicity; initialDialog.value = true; return
     }
     if (months !== undefined && (months === null || !Number.isInteger(months) || months < 1 || months > 120)) {
       error.value = t("Choose a whole number from 1 to 120 months."); return
     }
-    const value = await startApplicationSync(months === undefined ? undefined : { lookback_months: months! })
+    const options = { ...(typeof months === 'number' ? { lookback_months: months } : {}),
+      ...(includePublicity ? { include_publicity: true } : {}) }
+    const value = await startApplicationSync(Object.keys(options).length ? options : undefined)
     initialDialog.value = false
     if (!disposed && current === version) accept(value, true)
   } catch (reason) {
@@ -67,21 +82,32 @@ onUnmounted(() => { disposed = true; version++; clearTimeout(timer) })
 </script>
 <template>
   <div class="application-sync" :aria-busy="busy">
-    <Button type="button" severity="secondary" outlined :disabled="busy" @click="sync()"><i :class="busy ? 'pi pi-spinner pi-spin' : 'pi pi-sync'" aria-hidden="true" />{{ busy ? t("Syncing…") : result?.limit_reached ? t("Continue sync") : t("Sync applications") }}</Button>
-    <p v-if="busy" role="status">{{ messageText(String((result?.phase === 'DRIVE' ? t("Synchronizing tracker records with Drive…") : t("Checking Gmail for new applications and updates… {p0}{p1} new emails checked.", { p0: result?.checked ?? 0, p1: result?.mail_limit ? ` of ${result.mail_limit}` : '' })) ?? '')) }}</p>
-    <p v-else-if="result && result.state !== 'IDLE'" role="status">{{ result.created }} {{ t("new ·") }} {{ result.updated }} {{ t("updated applications ·") }} {{ result.checked }} {{ t("emails checked.") }} {{ result.drive === 'COMPLETED' ? t("Drive synchronized.") : t("Drive sync needs attention.") }}</p>
+    <Button v-if="!busy && gmailUnavailable" as="a" href="#/settings?tab=connections" severity="secondary" outlined :label="result?.gmail_account ? t('Reconnect Gmail') : t('Connect Gmail')" />
+    <Button v-else type="button" class="mobile-icon-button" severity="secondary" outlined :aria-label="busy ? t('Syncing…') : result?.limit_reached ? t('Continue sync') : t('Sync applications')" :title="result?.limit_reached ? t('Continue sync') : t('Sync applications')" :disabled="busy" @click="sync(undefined, Boolean(result?.limit_reached && result.include_publicity))"><i :class="busy ? 'pi pi-spinner pi-spin' : 'pi pi-sync'" aria-hidden="true" /><span class="mobile-action-label">{{ busy ? t("Syncing…") : result?.limit_reached ? t("Continue sync") : t("Sync applications") }}</span></Button>
+    <p v-if="!busy && gmailProblem" role="alert">{{ messageText(result?.gmail_message || t('Gmail was not checked. Connect Google in Settings and allow Read and search Gmail.')) }}</p>
+    <p v-if="busy" role="status">{{ messageText(String((result?.phase === 'DRIVE' ? t("Synchronizing tracker records with Drive…") : t("Checking Gmail for new applications and updates… {p0}{p1} new emails checked.", { p0: result?.checked ?? 0, p1: result?.mail_limit ? t(' of {p0}', { p0: result.mail_limit }) : '' })) ?? '')) }}</p>
+    <p v-else-if="result && result.state !== 'IDLE' && result.gmail !== 'SETUP_REQUIRED' && result.gmail !== 'NOT_RUN'" role="status">{{ result.created }} {{ t("new ·") }} {{ result.updated }} {{ t("updated applications ·") }} {{ result.checked }} {{ t("emails checked.") }} {{ result.drive === 'COMPLETED' ? t("Drive synchronized.") : t("Drive sync needs attention.") }}</p>
     <p v-if="result?.limit_reached" role="status">{{ t("Reached the") }} {{ result.mail_limit }}{{ t("-email limit. Saved changes are kept. Continue sync to check the remaining mail; previously checked emails do not count again.") }}</p>
-    <p v-if="result?.gmail_checked_through">{{ t("Gmail checked through") }} {{ new Date(result.gmail_checked_through).toLocaleString(intlLocale) }}. {{ result.limit_reached ? t("Remaining mail has not been marked as checked.") : t("Future syncs check newer mail.") }}</p>
-    <p v-if="result?.gmail_scan_from">{{ t("Initial mail scan starts from") }} {{ new Date(result.gmail_scan_from).toLocaleDateString(intlLocale) }}.</p>
-    <a href="#/settings?tab=connections">{{ t("Mail scan limit & connection settings") }}</a>
     <p v-if="error" role="alert">{{ errorText(String((error) ?? '')) }}</p>
     <template v-if="!busy && result">
-      <p v-for="warning in result.warnings" :key="warning" class="warning">{{ warning }}</p>
-      <details v-if="result.review_count"><summary>{{ result.review_count }} {{ result.review_count === 1 ? t("email needs") : t("emails need") }} {{ t("review") }}</summary><p><a href="#/settings?tab=data">{{ t("Resolve emails in Settings → Data & recovery") }}</a></p><ul><li v-for="review in result.reviews ?? []" :key="review.message_id"><a :href="review.url" target="_blank" rel="noopener noreferrer">{{ review.subject }}</a><p>{{ messageText(String((review.reason) ?? '')) }}</p></li></ul><p v-if="result.review_count > (result.reviews?.length ?? 0)">{{ t("Showing the 20 most recent emails needing review.") }}</p></details>
+      <Button v-if="result.review_count" as="a" :href="mailReviewListHref" severity="secondary" outlined icon="pi pi-inbox" :label="t('Review emails ({p0})', { p0: result.review_count })" />
+      <a v-if="result.publicity_count" :href="publicityReviewHref">{{ t("Review publicity ({p0})", { p0: result.publicity_count }) }}</a>
     </template>
+    <details>
+      <summary>{{ t('Sync details') }}</summary>
+      <p v-if="result?.gmail_checked_through">{{ t("Gmail checked through") }} {{ new Date(result.gmail_checked_through).toLocaleString(intlLocale) }}. {{ result.limit_reached ? t("Remaining mail has not been marked as checked.") : t("Future syncs check newer mail.") }}</p>
+      <p v-if="result?.gmail_scan_from">{{ t("Initial mail scan starts from") }} {{ new Date(result.gmail_scan_from).toLocaleDateString(intlLocale) }}.</p>
+      <p><a href="#/settings?tab=connections">{{ t("Mail scan limit & connection settings") }}</a></p>
+      <p v-for="warning in result?.warnings" :key="warning" class="warning">{{ messageText(warning) }}</p>
+      <details v-if="result?.reviews?.length"><summary>{{ t("Recent emails needing review") }}</summary><ul><li v-for="review in result.reviews" :key="review.message_id"><a :href="review.url" target="_blank" rel="noopener noreferrer">{{ review.subject }}</a><p>{{ messageText(String((review.reason) ?? '')) }}</p></li></ul><p v-if="result.review_count > result.reviews.length">{{ t("Showing the 20 most recent emails needing review.") }}</p></details>
+      <template v-if="!busy && result?.gmail_account && !gmailUnavailable">
+        <p>{{ t("If a confirmation is still missing, check publicity senders after the regular search. Possible matches go to the publicity review list.") }}</p>
+        <Button type="button" severity="secondary" text :label="t('Search publicity after regular mail')" @click="sync(undefined, true)" />
+      </template>
+    </details>
   </div>
   <Dialog v-model:visible="initialDialog" modal :header="t('Choose your first mail scan')" :draggable="false" :block-scroll="true" :style="{ width: '30rem', maxWidth: '95vw' }">
-    <form class="first-scan-form" @submit.prevent="sync(lookbackMonths)">
+    <form class="first-scan-form" @submit.prevent="sync(lookbackMonths, initialPublicity)">
       <p v-if="choiceAccount">{{ t("For") }} {{ choiceAccount }}</p>
       <label :for="`${id}-months`">{{ t("How many months back should we check?") }}</label>
       <InputNumber v-model="lookbackMonths" :input-id="`${id}-months`" :min="1" :max="120" :max-fraction-digits="0" :use-grouping="false" :disabled="busy" :pt="{ pcInputText: { root: { 'aria-describedby': `${id}-months-help` } } }" />

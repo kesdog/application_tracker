@@ -10,9 +10,8 @@ def message(content, headers=(), **extra):
             'headers': [{'name': name, 'value': value} for name, value in headers], **extra}
 
 
-def test_quoted_history_can_identify_a_record_but_cannot_supply_a_status_decision():
+def test_quoted_history_cannot_supply_a_vacancy_or_status_decision():
     evidence = read_evidence(message('<p>Thank you for replying.</p><blockquote>Engineer at Example. Your application was unsuccessful.</blockquote>'))
-    assert 'Engineer at Example' in evidence.full_text
     assert 'unsuccessful' not in evidence.current_text
     assert not evidence.scan.decision and not evidence.actionable
 

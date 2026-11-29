@@ -145,6 +145,117 @@ def test_review_survives_service_state_loss_is_account_scoped_and_records_reply_
     assert client.post('/api/workspace/mail-reviews/abc1', json={'action': 'ignore'}).status_code == 404
 
 
+def test_review_sender_filter_is_reversible_and_does_not_resolve_the_email(client):
+    email = 'person@example.com'
+    account = hashlib.sha256(email.encode()).hexdigest()
+    sender = 'jobs+confirm@employer.example'
+    google = SimpleNamespace(status=lambda: {'email': email})
+    reads = []
+    client.app.state.google = google
+    client.app.state.mail_provider = SimpleNamespace(application_sender=lambda message_id: reads.append(message_id) or sender)
+    with Session(client.app.state.engine) as session:
+        session.add_all([
+            MailImportReceipt(account=account, message_id='ab10', thread_id='first', state='REVIEW',
+                              subject='Older confirmation', reason='Review'),
+            MailImportReceipt(account=account, message_id='ab11', thread_id='second', state='REVIEW',
+                              subject='Another confirmation', reason='Review', sender=sender),
+        ])
+        session.commit()
+
+    path = '/api/workspace/mail-reviews'
+    rule = path + '/ab10/filter'
+    assert client.put(rule, json={'kind': 'priority', 'sender': 'other@example.com'}).status_code == 422
+    assert client.put(rule, json={'kind': 'priority'}).json() == {'sender': sender, 'kind': 'priority'}
+    assert reads == ['ab10']
+    assert client.get(path).json()['total'] == 2
+    assert client.put(rule, json={'kind': 'publicity'}).status_code == 200
+    assert reads == ['ab10']
+    assert client.get(path).json()['total'] == 0
+    assert client.get(path + '?publicity=true').json()['total'] == 2
+    assert client.put(rule, json={'kind': 'ignore'}).json() == {'sender': sender, 'kind': 'ignore'}
+    assert client.get(path).json()['total'] == 0
+    assert client.get(path + '?publicity=true').json()['total'] == 0
+    assert client.put(rule, json={'kind': 'publicity'}).status_code == 200
+
+    email = 'someone-else@example.com'
+    assert client.put(rule, json={'kind': 'priority'}).status_code == 404
+    assert all(item['sender'] != sender for item in client.get(path).json()['filters'])
+    delete_path = '/api/workspace/mail-filters/jobs%2Bconfirm%40employer.example'
+    assert client.delete(delete_path).status_code == 200
+    email = 'person@example.com'
+    assert client.get(path + '?publicity=true').json()['total'] == 2
+    assert client.delete(delete_path).status_code == 200
+    assert client.get(path).json()['total'] == 2
+    assert client.get('/api/applications').json() == []
+    ignore_path = '/api/workspace/mail-filters/ignore'
+    assert client.post(ignore_path, json={'sender': 'example.com'}).status_code == 422
+    assert client.post(ignore_path, json={'sender': sender.upper()}).json() == {'sender': sender, 'kind': 'ignore'}
+    assert client.get(path).json()['total'] == 0
+    assert client.delete(delete_path).status_code == 200
+    assert client.get(path).json()['total'] == 2
+
+
+def test_email_preview_prefills_wizard_and_only_creates_after_review(client, monkeypatch):
+    import webtoolbox
+
+    class PostingFixture:
+        def __init__(self, settings):
+            assert settings.allow_private_urls is False
+
+        async def check_job_status(self, url, **options):
+            assert url == 'https://example.com/jobs/it-apprentice'
+            return {'status': 'LIVE', 'title': 'IT Apprentice', 'company': 'Example', 'location': 'Paris'}
+
+        async def close(self, **options):
+            pass
+
+    monkeypatch.setattr(webtoolbox, 'WebToolbox', PostingFixture)
+    email = 'person@example.com'
+    account = hashlib.sha256(email.encode()).hexdigest()
+    client.app.state.google = SimpleNamespace(status=lambda: {'email': email})
+    headers = [{'name': 'Subject', 'value': 'Thank you for your application at Example.'},
+               {'name': 'Date', 'value': 'Tue, 3 Nov 2026 15:00:00 +0100'}]
+    client.app.state.mail_provider = SimpleNamespace(application_message=lambda message_id: {
+        'id': message_id, 'headers': headers, 'content': '<p>We have received your application for the position of IT Apprentice.</p>'
+        '<a href="https://example.com/jobs/it-apprentice?token=private">View the job</a>'})
+    with Session(client.app.state.engine) as session:
+        from datetime import datetime
+        session.add(MailImportReceipt(account=account, message_id='abc1', thread_id='a', state='REVIEW',
+                                      subject=headers[0]['value'], reason='Review', message_at=datetime(2026, 11, 3, 14)))
+        session.commit()
+
+    path = '/api/workspace/mail-reviews/abc1'
+    assert client.get(path, headers={'Authorization': 'Bearer agent'}).status_code == 403
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    assert draft['fields']['company'] == 'Example'
+    assert draft['fields']['job_title'] == 'IT Apprentice'
+    assert draft['fields']['job_url'] == 'https://example.com/jobs/it-apprentice'
+    assert draft['fields']['date_applied'] == draft['received_on'] == '2026-11-03'
+    from app.google_connection import GoogleConnectionError
+
+    def gmail_disconnected(_message_id):
+        raise GoogleConnectionError('Reconnect Gmail')
+
+    monkeypatch.setattr(client.app.state.mail_provider, 'application_message', gmail_disconnected)
+    offline = client.get(path).json()
+    assert offline['warning'] and offline['fields']['date_applied'] == '2026-11-03'
+    assert client.get('/api/applications').json() == []
+    assert client.get('/api/workspace/mail-reviews').json()['total'] == 1
+    assert client.post(path + '/posting', json={'url': 'https://example.com/candidate/account'}).status_code == 422
+    site = client.post(path + '/posting', json={'url': 'https://example.com/jobs/it-apprentice?token=private'}).json()
+    assert site == {'job_title': 'IT Apprentice', 'company': 'Example', 'location': 'Paris'}
+
+    data = {'action': 'create', 'application': draft['fields']}
+    saved = client.post(path, json=data)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()['application']['email_reference'] == draft['email']['url']
+    assert client.get('/api/workspace/mail-reviews').json()['total'] == 0
+    assert client.post(path, json=data).status_code == 422
+    assert len(client.get('/api/applications').json()) == 1
+
+
 def test_backup_download_validation_and_document_corruption_leave_live_workspace_unchanged(client):
     app = seed(client)
     root = '/api/applications/' + app['id']

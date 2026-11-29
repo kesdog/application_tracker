@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     max_followup_suggestions: int = Field(default=2, ge=0, le=100)
     app_data_dir: Path = DEFAULT_DATA_DIR
     app_static_dir: Path = PROJECT_ROOT / "frontend" / "dist"
+    # Optional local consumer; uses an existing Codex ChatGPT sign-in, never an API key.
+    recipient_investigator: Literal['off', 'codex'] = 'off'
+    recipient_codex_command: str | None = None
     # MCP defaults to local stdio. Streamable HTTP stays loopback unless explicitly reconfigured.
     mcp_transport: Literal["stdio", "streamable-http"] = "stdio"
     mcp_host: str = "127.0.0.1"

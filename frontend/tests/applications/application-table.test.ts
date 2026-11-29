@@ -6,7 +6,7 @@ import ApplicationTable from '../../src/components/applications/ApplicationTable
 import Applications from '../../src/Applications.vue'
 import ActiveApplicationFilters from '../../src/components/applications/ActiveApplicationFilters.vue'
 import { appliedFilters, blankFilters } from '../../src/applicationFilters'
-import { resetTablePreferences, updateTablePreferences } from '../../src/settings/tablePreferences'
+import { resetTablePreferences, tablePreferences, updateTablePreferences } from '../../src/settings/tablePreferences'
 import { getDashboard, listApplications, type Application, type DashboardData } from '../../src/api'
 
 vi.mock('../../src/api', async importOriginal => ({ ...await importOriginal<typeof import('../../src/api')>(), listApplications: vi.fn(), getDashboard: vi.fn(), getApplicationSync: vi.fn().mockResolvedValue({ state: 'IDLE' }) }))
@@ -64,6 +64,12 @@ it('preserves active filters on a failed removal and refreshes the applied query
   Object.assign(appliedFilters, { status: 'INTERVIEW', company: 'Example' })
   const wrapper = mount(Applications, { global })
   await flushPromises()
+  const filterButton = wrapper.get('button[aria-controls][aria-expanded="false"]')
+  const filterPanel = wrapper.get(`[id="${filterButton.attributes('aria-controls')}"]`)
+  expect(filterPanel.isVisible()).toBe(false)
+  await filterButton.trigger('click')
+  expect(filterButton.attributes('aria-expanded')).toBe('true')
+  expect(filterPanel.isVisible()).toBe(true)
   vi.mocked(listApplications).mockRejectedValueOnce(new Error('offline'))
   await wrapper.get('button[aria-label="Remove Status: Interview"]').trigger('click')
   await flushPromises()
@@ -121,4 +127,42 @@ it('keeps one direct email action under each position even with the source colum
   expect(links[0].attributes('aria-label')).toContain('Engineer 0 at Company 00')
   await links[0].trigger('click')
   expect(window.location.hash).toBe('#/applications')
+})
+
+it('uses paginated cards on phones with the same record links, status and optional details', async () => {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation(query => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  updateTablePreferences({ pageSize: 10, columns: ['location', 'contract', 'source'] })
+  const records = Array.from({ length: 12 }, (_, index) => ({ ...application(index), job_url: 'https://example.com/posting', completed_followup_count: index === 11 ? 2 : 0 }))
+  const wrapper = mount(ApplicationTable, { props: { applications: records, dashboard: emptyDashboard, overdueIds: new Set(['11']), loading: false, hasFilters: false, error: false }, global })
+  expect(wrapper.find('table').exists()).toBe(false)
+  expect(wrapper.findAll('.application-card')).toHaveLength(10)
+  const newest = wrapper.get('.application-card')
+  expect(newest.get('.position').attributes('href')).toBe('#/applications/11')
+  expect(newest.classes()).toContain('card-overdue')
+  expect(newest.text()).toContain('Paris')
+  expect(newest.get('time').attributes('datetime')).toBe('2026-10-12')
+  expect(newest.get('.completed-followups').attributes('aria-label')).toBe('2 completed follow-ups')
+  expect(newest.get('a[target="_blank"]').attributes('rel')).toBe('noopener noreferrer')
+  await wrapper.get('button[aria-label="Next Page"]').trigger('click')
+  expect(wrapper.findAll('.application-card')).toHaveLength(2)
+  expect(wrapper.get('.position').attributes('href')).toBe('#/applications/1')
+  updateTablePreferences({ pageSize: 20 })
+  await flushPromises()
+  expect(wrapper.findAll('.application-card')).toHaveLength(12)
+})
+
+it('lets phone users switch to a persistent scrollable table and back without losing record details', async () => {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation(query => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  const props = { applications: [application(0)], dashboard: emptyDashboard, overdueIds: new Set<string>(), loading: false, hasFilters: false, error: false }
+  const wrapper = mount(ApplicationTable, { props, global })
+  await wrapper.findAll('button').find(button => button.text() === 'Table')!.trigger('click')
+  await flushPromises()
+  expect(wrapper.find('table').exists()).toBe(true)
+  expect(wrapper.find('.application-card').exists()).toBe(false)
+  expect(wrapper.get('.at-scroll-viewport').attributes('aria-label')).toBe('Applications')
+  expect(tablePreferences.mobileLayout).toBe('table')
+  const reopened = mount(ApplicationTable, { props, global })
+  expect(reopened.find('table').exists()).toBe(true)
+  await reopened.findAll('button').find(button => button.text() === 'Cards')!.trigger('click')
+  expect(reopened.get('.application-card .position').attributes('href')).toBe('#/applications/0')
 })

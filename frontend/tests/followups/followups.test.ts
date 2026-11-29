@@ -8,7 +8,7 @@ import FollowUpEditor from '../../src/FollowUpEditor.vue'
 import FollowUps from '../../src/FollowUps.vue'
 import * as api from '../../src/api'
 
-vi.mock('../../src/api', async original => ({ ...await original<typeof import('../../src/api')>(), getFollowUpMessageVersions: vi.fn(), getRecipientState: vi.fn(), getRecipientQueue: vi.fn(), getOutcomeReviews: vi.fn(), getFollowUpAIResults: vi.fn(), createNote: vi.fn(), getFollowUpAgentStatus: vi.fn(), getRenderedFollowUp: vi.fn(), queueFollowUpDraft: vi.fn(), getTemplateVariables: vi.fn(), updateFollowUp: vi.fn(), getFollowUpAIRequest: vi.fn(), getFollowUps: vi.fn(), getFollowUpNotices: vi.fn(), getWork: vi.fn(), getApplication: vi.fn(), readFollowUpNotice: vi.fn() }))
+vi.mock('../../src/api', async original => ({ ...await original<typeof import('../../src/api')>(), getFollowUpMessageVersions: vi.fn(), getRecipientState: vi.fn(), getRecipientQueue: vi.fn(), getOutcomeReviews: vi.fn(), getFollowUpAIResults: vi.fn(), createNote: vi.fn(), getFollowUpAgentStatus: vi.fn(), getIntegrationStatus: vi.fn(), draftSavedFollowUp: vi.fn(), getRenderedFollowUp: vi.fn(), queueFollowUpDraft: vi.fn(), getTemplateVariables: vi.fn(), updateFollowUp: vi.fn(), getFollowUpAIRequest: vi.fn(), listLibraryDocuments: vi.fn(), listDocuments: vi.fn(), getGeneralResume: vi.fn(), getFollowUps: vi.fn(), getFollowUpNotices: vi.fn(), getWork: vi.fn(), getApplication: vi.fn(), readFollowUpNotice: vi.fn() }))
 enableAutoUnmount(afterEach)
 const global = { plugins: [[PrimeVue, { unstyled: true }] as [typeof PrimeVue, { unstyled: boolean }]] }
 const variables = [{ key: 'company_name', label: 'Company name', group: 'Application', aliases: [] }, { key: 'position_name', label: 'Position name', group: 'Application', aliases: [] }]
@@ -25,11 +25,15 @@ beforeEach(() => {
   vi.mocked(api.getFollowUpNotices).mockResolvedValue([])
   vi.mocked(api.getOutcomeReviews).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 })
   vi.mocked(api.getFollowUpAIResults).mockResolvedValue([])
+  vi.mocked(api.listLibraryDocuments).mockResolvedValue([])
+  vi.mocked(api.getGeneralResume).mockResolvedValue(null)
+  vi.mocked(api.listDocuments).mockResolvedValue([])
   vi.mocked(api.getRecipientState).mockResolvedValue({ job: null, candidates: [], missing_followups: 0, followups: [] })
   vi.mocked(api.getRecipientQueue).mockResolvedValue({ queued: 0, running: 0, failed: 0, missing_followups: 0, concurrency_limit: 5, available: true })
   vi.mocked(api.getWork).mockResolvedValue({ followups: [item], notes: [], tasks: [], followup_delay_days: 7, max_followup_suggestions: 2 })
   vi.mocked(api.getApplication).mockResolvedValue(app)
   vi.mocked(api.getFollowUpAgentStatus).mockResolvedValue({ active: false, can_draft: false })
+  vi.mocked(api.getIntegrationStatus).mockResolvedValue({ mail: { connected: false }, calendar: { connected: false } })
   vi.mocked(api.getRenderedFollowUp).mockResolvedValue({ subject: { text: item.subject, missing: [], unknown: [] }, body: { text: item.body, missing: [], unknown: [] }, variables: {}, revision: item.revision })
   window.location.hash = '#/followups'
 })
@@ -101,6 +105,37 @@ it('offers selectable copy fallback without recording a send', async () => {
   expect(api.updateFollowUp).not.toHaveBeenCalled()
 })
 
+it('shows the default CV and copies the tailoring request with the selected library CV', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  vi.mocked(api.getGeneralResume).mockResolvedValue({ filename: 'general.pdf', status: 'available', truncated: false })
+  vi.mocked(api.listLibraryDocuments).mockResolvedValue([{ id: 'cv', filename: 'cv.pdf', type: 'CV', status: 'available', size_bytes: 500, truncated: false, created_at: '2026-10-01T07:00:00Z' }])
+  vi.mocked(api.getFollowUpAIRequest).mockResolvedValue({ expected_revision: 3, tailoring_evidence: { posting: { description: 'Build data systems', requirements: null, url: null }, documents: [{ id: 'cv', filename: 'cv.pdf', scope: 'library', status: 'available', text: 'CV evidence' }], documents_total: 0, document_limit: 6 } })
+  const wrapper = mount(FollowUpEditor, { props: { item, application: app }, global })
+  await flushPromises()
+  expect(wrapper.findAll('[role=tab]').map(tab => tab.text())).not.toContain('AI assistance')
+  await button(wrapper, 'Craft with agent').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('includes those private document contents')
+  expect(wrapper.text()).toContain('No documents are attached to this application.')
+  expect(wrapper.get('.reference-default').text()).toContain('general.pdf')
+  expect(wrapper.get('.reference-default').text()).toContain('Included by default')
+  await wrapper.get('textarea[placeholder*="Python"]').setValue('Focus on data pipelines')
+  await wrapper.get('.library-picker input[type=checkbox]').setValue(true)
+  expect(wrapper.get('.reference-default').text()).toContain('Replaced by the selected CV for this draft')
+  await button(wrapper, 'Check tailoring sources').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Library document: cv.pdf — Text available')
+  expect(wrapper.text()).not.toContain('CV evidence')
+  await button(wrapper, 'Copy tailoring request').trigger('click')
+  await flushPromises()
+  expect(api.getFollowUpAIRequest).toHaveBeenCalledTimes(4)
+  expect(api.getFollowUpAIRequest).toHaveBeenLastCalledWith(app.id, item.id, ['cv'])
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('CV evidence'))
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Focus on data pipelines'))
+  expect(api.updateFollowUp).not.toHaveBeenCalled()
+})
+
 it('keeps unsaved job instructions when the saved message reloads', async () => {
   const wrapper = mount(FollowUpEditor, { props: { item, application: app }, global })
   await flushPromises()
@@ -125,6 +160,56 @@ it('opens exact follow-up deep links and requests server filters', async () => {
   await flushPromises()
   expect(api.getFollowUps).toHaveBeenLastCalledWith(expect.stringContaining('q=Example'))
   expect(wrapper.findAll('.queue a')[0]?.attributes('href')).toBe(`#/followups/${app.id}/${item.id}`)
+})
+
+it('defaults to missing-recipient follow-ups and applies every message state immediately', async () => {
+  const wrapper = mount(FollowUps, { global })
+  await flushPromises()
+  const state = wrapper.findAll('label').find(label => label.text().startsWith('State'))!.get('select')
+  expect(state.get('option[value="NOT_READY"]').text()).toBe('Not ready')
+  expect(new URLSearchParams(vi.mocked(api.getFollowUps).mock.lastCall![0]).get('status')).toBe('NOT_READY')
+  expect(state.find('option[value=""]').exists()).toBe(false)
+  for (const value of ['PREPARED', 'READY', 'SENT', 'NOT_READY']) {
+    await state.setValue(value)
+    await flushPromises()
+    const query = new URLSearchParams(vi.mocked(api.getFollowUps).mock.lastCall![0])
+    expect(query.get('status')).toBe(value)
+    expect(query.get('page')).toBe('1')
+  }
+})
+
+it('resets pagination when the state changes and preserves the other filters', async () => {
+  vi.mocked(api.getFollowUps).mockResolvedValue({ items: [{ ...item, application: app }], total: 41, page: 1, page_size: 20 })
+  const wrapper = mount(FollowUps, { global })
+  await flushPromises()
+  const select = (name: string) => wrapper.findAll('label').find(label => label.text().startsWith(name))!.get('select')
+  await wrapper.get('input[type="search"]').setValue('Example & Company')
+  await select('Recipient').setValue('assigned')
+  await select('Due').setValue('upcoming')
+  await select('Job reminders').setValue('true')
+  await wrapper.get('input[type="checkbox"]').setValue(true)
+  await flushPromises()
+  await wrapper.get('.queue button[aria-label="Next Page"]').trigger('click')
+  await flushPromises()
+  expect(new URLSearchParams(vi.mocked(api.getFollowUps).mock.lastCall![0]).get('page')).toBe('2')
+  await select('State').setValue('READY')
+  await flushPromises()
+  expect(Object.fromEntries(new URLSearchParams(vi.mocked(api.getFollowUps).mock.lastCall![0]))).toEqual({
+    page: '1', page_size: '20', status: 'READY', due: 'upcoming', q: 'Example & Company',
+    archived: 'true', recipient: 'assigned', paused: 'true',
+  })
+})
+
+it('shows recipient filtering only on the message list that it actually filters', async () => {
+  const wrapper = mount(FollowUps, { global })
+  await flushPromises()
+  await wrapper.findAll('[role=tab]').find(tab => tab.text().startsWith('Recipients'))!.trigger('click')
+  expect(wrapper.findAll('select').filter(select => select.isVisible())).toHaveLength(0)
+  await wrapper.findAll('[role=tab]').find(tab => tab.text().startsWith('Messages'))!.trigger('click')
+  const filters = wrapper.get('.queue-filters')
+  ;(filters.element as HTMLDetailsElement).open = true
+  await filters.trigger('toggle')
+  expect(filters.findAll('select').filter(select => select.isVisible()).length).toBeGreaterThan(0)
 })
 
 it('groups due notices and dismisses only the notices', async () => {
@@ -178,13 +263,30 @@ it('queues an agent task once with the saved revision and never marks ready', as
   vi.mocked(api.queueFollowUpDraft).mockResolvedValue({ id: 'task-1' } as api.Task)
   const wrapper = mount(FollowUpEditor, { props: { item: { ...item, recipient_email: 'recruiter@example.com' }, application: app }, global })
   await flushPromises()
-  await button(wrapper, 'Write to draft').trigger('click')
+  await button(wrapper, 'Queue draft with agent').trigger('click')
   await flushPromises()
   expect(api.queueFollowUpDraft).toHaveBeenCalledWith(app.id, item.id, item.revision)
   expect(api.updateFollowUp).not.toHaveBeenCalled()
-  expect(button(wrapper, 'Write to draft').attributes('disabled')).toBeDefined()
+  expect(button(wrapper, 'Queue draft with agent').attributes('disabled')).toBeDefined()
   await wrapper.setProps({ item: { ...item, id: 'followup-2', sequence_number: 2, recipient_email: 'recruiter@example.com' } })
-  expect(button(wrapper, 'Write to draft').attributes('disabled')).toBeUndefined()
+  expect(button(wrapper, 'Queue draft with agent').attributes('disabled')).toBeUndefined()
+})
+
+it('writes the saved follow-up directly to Gmail even without an active agent', async () => {
+  vi.mocked(api.getIntegrationStatus).mockResolvedValue({ mail: { connected: true }, calendar: { connected: false } })
+  const url = 'https://mail.google.com/mail/u/0/#drafts/test'
+  vi.mocked(api.draftSavedFollowUp).mockResolvedValue({ location: 'MAILBOX', note_id: null, message_reference: url, message: 'Saved' })
+  const wrapper = mount(FollowUpEditor, { props: { item: { ...item, recipient_email: 'recruiter@example.com' }, application: app }, global })
+  await flushPromises()
+  const draft = button(wrapper, 'Write to draft')
+  expect(draft.attributes('disabled')).toBeUndefined()
+  await draft.trigger('click')
+  await flushPromises()
+  expect(api.draftSavedFollowUp).toHaveBeenCalledWith(app.id, item.id, item.revision)
+  expect(api.queueFollowUpDraft).not.toHaveBeenCalled()
+  expect(api.updateFollowUp).not.toHaveBeenCalled()
+  expect(wrapper.get(`a[href="${url}"]`).text()).toBe('Open Gmail draft')
+  expect(draft.attributes('disabled')).toBeDefined()
 })
 
 it('copies resolved values and refuses unresolved variables', async () => {
@@ -203,4 +305,18 @@ it('copies resolved values and refuses unresolved variables', async () => {
   await flushPromises()
   expect(writeText).not.toHaveBeenCalled()
   expect(wrapper.text()).toContain('contact_name')
+})
+
+it('opens the crafting dialog beside the editor and lists attached documents with their availability', async () => {
+  vi.mocked(api.listDocuments).mockResolvedValue([{ id: 'doc-1', application_id: app.id, type: 'CV', filename: 'resume.pdf', storage_path: 'resume.pdf', external_reference: null, created_at: '2026-10-01', updated_at: '2026-10-01' }, { id: 'doc-2', application_id: app.id, type: 'COVER_LETTER', filename: 'letter-link', storage_path: null, external_reference: 'https://example.test', created_at: '2026-10-01', updated_at: '2026-10-01' }])
+  vi.mocked(api.getFollowUpAIRequest).mockResolvedValue({ expected_revision: 3, instructions: 'Use the template.', tailoring_evidence: { posting: { description: null, requirements: null, url: null }, documents: [{ id: 'doc-1', filename: 'resume.pdf', scope: 'application', status: 'available', truncated: false }, { id: 'doc-2', filename: 'letter-link', scope: 'application', status: 'reference', truncated: false }], documents_total: 2, document_limit: 6 } })
+  const wrapper = mount(FollowUpEditor, { props: { item, application: app }, global })
+  await flushPromises()
+  expect(wrapper.find('[role=dialog]').exists()).toBe(false)
+  await button(wrapper, 'Craft with agent').trigger('click'); await flushPromises()
+  const dialog = wrapper.get('[role=dialog]')
+  expect(dialog.text()).toContain('resume.pdf · Resume or CV — Text available')
+  expect(dialog.text()).toContain('letter-link · Motivation letter — Linked reference')
+  expect(dialog.text()).toContain('Instructions for this refinement')
+  expect(api.updateFollowUp).not.toHaveBeenCalled()
 })

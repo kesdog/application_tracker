@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '../support/browser'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
@@ -8,8 +9,14 @@ import * as api from '../../src/api'
 import { loadAppearance, themeMode } from '../../src/settings/appearanceStore'
 import { navigationSaveError, sidebarCollapsed, sidebarStorageKey } from '../../src/settings/navigationPreferences'
 
-vi.mock('../../src/Dashboard.vue', () => ({ __esModule: true, default: { template: '<p>Dashboard content</p>' } }))
-vi.mock('../../src/Applications.vue', () => ({ __esModule: true, default: { template: '<p>Application content</p>' } }))
+vi.mock('../../src/Dashboard.vue', async () => ({ __esModule: true, default: {
+  components: { PageTabs: (await import('../../src/components/shared/PageTabs.vue')).default },
+  template: `<PageTabs label="Dashboard views" :tabs="[{value:'activity',label:'Activity'},{value:'upcoming',label:'Upcoming'}]"><template #activity>Dashboard content</template><template #upcoming>Upcoming content</template></PageTabs>`,
+} }))
+vi.mock('../../src/Applications.vue', async () => ({ __esModule: true, default: {
+  components: { PageTabs: (await import('../../src/components/shared/PageTabs.vue')).default },
+  template: `<PageTabs label="Application sections" :tabs="[{value:'overview',label:'Overview'},{value:'documents',label:'Documents'}]"><template #overview>Application content</template><template #documents>Documents content</template></PageTabs>`,
+} }))
 vi.mock('../../src/api', async original => ({ ...await original<typeof import('../../src/api')>(), getApplication: vi.fn() }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
@@ -29,7 +36,8 @@ it('collapses to an accessible icon rail, persists the choice and expands again'
   expect(wrapper.get('button[aria-label="Expand sidebar"]').attributes('aria-expanded')).toBe('false')
   expect(wrapper.get('button[aria-label="Expand sidebar"]').attributes('aria-controls')).toBe('workspace-sidebar')
   expect(JSON.parse(localStorage.getItem(sidebarStorageKey)!)).toBe(true)
-  for (const name of ['Dashboard', 'All applications', 'Add application', 'Interviews', 'Tasks', 'Export', 'Settings']) {
+  expect(wrapper.find('.primary-nav a[href="#/applications/new"]').exists()).toBe(false)
+  for (const name of ['Dashboard', 'All applications', 'Interviews', 'Tasks', 'Export', 'Settings']) {
     const link = wrapper.get(`a[aria-label="${name}"]`)
     expect(link.attributes('title')).toBe(name)
     expect(link.attributes('href')).toMatch(/^#\//)
@@ -58,12 +66,45 @@ it('includes the current company in breadcrumbs and clears it on other pages', a
   const wrapper = mount(App, { global })
   await flushPromises()
   expect(wrapper.get('nav[aria-label="Breadcrumb"]').text()).toContain('Example Ltd')
-  expect(wrapper.get('.current-company').attributes('aria-current')).toBe('page')
+  await vi.waitFor(() => expect(wrapper.find('.current-section').exists()).toBe(true))
+  expect(wrapper.get('.current-company').attributes('href')).toBe('#/applications/job-1')
+  expect(wrapper.get('.current-company').attributes('aria-current')).toBeUndefined()
+  expect(wrapper.get('.current-section').text()).toBe('Overview')
+  await wrapper.findAll('[role=tab]').find(tab => tab.text() === 'Documents')!.trigger('click')
+  expect(wrapper.get('.current-section').text()).toBe('Documents')
+  expect(wrapper.get('.current-section').attributes('aria-current')).toBe('page')
   window.location.hash = '#/dashboard'
   window.dispatchEvent(new Event('hashchange'))
   await flushPromises()
   expect(wrapper.find('.current-company').exists()).toBe(false)
+  expect(wrapper.get('.current-section').text()).toBe('Activity')
   expect(wrapper.findAll('.primary-nav a[href="#/applications"]')).toHaveLength(1)
+})
+
+it('tracks tab changes and resets the section when its parent breadcrumb is clicked', async () => {
+  const wrapper = mount(App, { global })
+  await flushPromises()
+  await vi.waitFor(() => expect(wrapper.findAll('[role=tab]')).toHaveLength(2))
+  await wrapper.findAll('[role=tab]').find(tab => tab.text() === 'Upcoming')!.trigger('click')
+  const trail = wrapper.get('nav[aria-label="Breadcrumb"]')
+  expect(trail.text()).toContain('Upcoming')
+  expect(trail.findAll('[aria-current="page"]')).toHaveLength(1)
+  trail.get('a[href="#/dashboard"]').element.addEventListener('click', event => event.preventDefault(), { once: true })
+  await trail.get('a[href="#/dashboard"]').trigger('click')
+  expect(wrapper.get('.current-section').text()).toBe('Activity')
+})
+
+it('keeps the active section and company in the mobile breadcrumb markup', async () => {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation(query => ({ matches: query === '(max-width: 760px)', media: query, addEventListener() {}, removeEventListener() {} })))
+  window.location.hash = '#/applications/job-1'
+  vi.mocked(api.getApplication).mockResolvedValue({ company: 'Example Ltd' } as api.Application)
+  const wrapper = mount(App, { global })
+  await flushPromises()
+  await vi.waitFor(() => expect(wrapper.findAll('[role=tab]').map(tab => tab.text())).toContain('Documents'))
+  await wrapper.findAll('[role=tab]').find(tab => tab.text() === 'Documents')!.trigger('click')
+  const trail = wrapper.get('nav[aria-label="Breadcrumb"]')
+  expect(trail.text()).toContain('Example Ltd')
+  expect(trail.text()).toContain('Documents')
 })
 
 it('toggles both directions through the labeled switch and keeps the current route', async () => {

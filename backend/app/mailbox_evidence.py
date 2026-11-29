@@ -1,22 +1,34 @@
 """Named, provider-neutral evidence extracted once from a Gmail message."""
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 from email.utils import parsedate_to_datetime
 import hashlib
+from html import escape, unescape
 import re
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
+from app.mail_filters import sender_address
 from app.mail_scanners import ConfirmationDetails, ScanResult, scan_email
 
 CONFIRMATION_KINDS = frozenset({'APPLICATION_CONFIRMATION', 'CV_FORWARDED'})
+MAIL_CLASSIFIER_VERSION = 5
 
 
 def mail_boundary_timestamp(general: dict) -> int:
     day = date.fromisoformat(general['mail_sync_not_before'])
     return int(datetime.combine(day, time.min, ZoneInfo(general['timezone'])).timestamp())
+
+
+def months_before(timestamp, months, timezone_name):
+    """Calendar-month subtraction, clamped at month end, in workspace time."""
+    local = datetime.fromtimestamp(timestamp, ZoneInfo(timezone_name))
+    year, month = divmod(local.year * 12 + local.month - 1 - months, 12)
+    month += 1
+    return int(local.replace(year=year, month=month, day=min(local.day, monthrange(year, month)[1])).timestamp())
 
 
 def account_key(email: str) -> str:
@@ -35,9 +47,12 @@ class MailEvidence:
     thread_id: str
     headers: dict[str, str]
     current_text: str
-    full_text: str
     message_at: datetime | None
     scan: ScanResult
+
+    @property
+    def sender(self) -> str:
+        return sender_address(self.headers.get('from'))
 
     @property
     def details(self) -> ConfirmationDetails:
@@ -57,8 +72,10 @@ class MailEvidence:
 
     @property
     def applied_on(self) -> str | date | None:
-        if self.details.date_applied:
-            return self.details.date_applied
+        return self.details.date_applied or self.email_on
+
+    @property
+    def email_on(self) -> date | None:
         if self.message_at is None:
             return None
         # Preserve the sender's calendar date even when UTC falls on another day.
@@ -85,15 +102,23 @@ def message_date(headers: dict, internal_date) -> datetime | None:
 def read_evidence(message: dict) -> MailEvidence:
     headers = {item['name'].lower(): item['value'] for item in message.get('headers', [])}
     soup = BeautifulSoup(message.get('content', '')[:120000], 'html.parser')
-    full_text = soup.get_text(' ', strip=True)
+    for plain in soup.find_all('pre'):
+        # Some ATS messages supply HTML escaped inside their plain-text part.
+        decoded = unescape(plain.get_text())
+        if re.search(r'<(?:p|div|html)\b[^>]*>', decoded, re.I):
+            plain.replace_with(BeautifulSoup(decoded, 'html.parser'))
     for quoted in soup.select('blockquote, .gmail_quote, .gmail_extra, .yahoo_quoted, script, style'):
         quoted.decompose()
-    current_text = soup.get_text('\n', strip=True)
-    current_text = re.split(r'(?im)^\s*(?:On .+ wrote:|Le .+ écrit\s*:|From:|De\s*:|>).*$', current_text, maxsplit=1)[0]
-    # History may identify an application, but only current text can change status.
-    scan = scan_email(str(soup) or 'Unrecognized email', headers=headers, text=current_text)
+    message_text = unescape(soup.get_text('\n', strip=True))
+    current_text = re.split(
+        r'(?im)^\s*(?:On .+ wrote:|Le .+ écrit\s*:|Am .+ schrieb.+:|El .+ escribi[oó]:|'
+        r'Il .+ ha scritto:|Em .+ escreveu:|Op .+ schreef.+:|W dniu .+ napisa[łl].*:|'
+        r'From:|De\s*:|Von:|Van:|Od:|>).*$', message_text, maxsplit=1)[0]
+    # Quoted history cannot identify the vacancy or change its status.
+    current_html = str(soup) if current_text == message_text else escape(current_text)
+    scan = scan_email(current_html or 'Unrecognized email', headers=headers, text=current_text)
     return MailEvidence(
         message_id=message['id'], thread_id=message.get('thread_id', ''), headers=headers,
-        current_text=current_text, full_text=full_text,
+        current_text=current_text,
         message_at=message_date(headers, message.get('internal_date')), scan=scan,
     )

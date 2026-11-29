@@ -13,6 +13,13 @@ const connected: api.GoogleConnection = { ...disconnected, status: 'PARTIAL', em
 const button = (wrapper: ReturnType<typeof mount>, label: string) => wrapper.findAll('button').find(item => item.text() === label)!
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(api.getConnections).mockResolvedValue({ google: disconnected }); vi.mocked(api.getGoogleClientSetup).mockResolvedValue({ configured: false, origin: 'http://127.0.0.1:8000', redirect_uri: 'http://127.0.0.1:8000/api/connections/google/callback', hosted: false }) })
 
+it('shows callback errors in Settings and removes them from the address', async () => {
+  window.location.hash = '#/settings?tab=connections&google_error=Google+signing+certificates+could+not+be+reached.'
+  const wrapper = mount(GoogleSettings, { global }); await flushPromises()
+  expect(wrapper.get('[role=alert]').text()).toBe('Google signing certificates could not be reached.')
+  expect(window.location.hash).toBe('#/settings?tab=connections')
+})
+
 it('allows identity-only connection and requests only explicitly chosen optional capabilities', async () => {
   const wrapper = mount(GoogleSettings, { global })
   await flushPromises()
@@ -108,4 +115,19 @@ it('rejects an unexpected authorization destination before navigating', async ()
   await button(wrapper, 'Connect Google').trigger('click')
   await flushPromises()
   expect(wrapper.get('[role=alert]').text()).toContain('Invalid Google authorization address')
+})
+
+it.each(['RECONNECT_REQUIRED', 'CREDENTIALS_UNAVAILABLE'])('restores previous consent choices without claiming access is granted: %s', async status => {
+  vi.mocked(api.getConnections).mockResolvedValue({google:{...disconnected,email:'owner@example.com',status,
+    reconnect_capabilities:['gmail_read'],message:'Reconnect Google.'}})
+  const wrapper=mount(GoogleSettings,{global});await flushPromises()
+  const inputs=wrapper.findAll('input[type=checkbox]')
+  expect(inputs.map(input=>(input.element as HTMLInputElement).checked)).toEqual([false,true,false])
+  expect(wrapper.findAll('fieldset small').every(label=>label.text()==='Not granted')).toBe(true)
+  vi.mocked(api.startGoogle).mockRejectedValue(new Error('Stop before navigation'))
+  await button(wrapper,'Reconnect Google').trigger('click');await flushPromises()
+  expect(api.startGoogle).toHaveBeenLastCalledWith(['gmail_read'])
+  await inputs[1]!.setValue(false)
+  await button(wrapper,'Reconnect Google').trigger('click');await flushPromises()
+  expect(api.startGoogle).toHaveBeenLastCalledWith([])
 })

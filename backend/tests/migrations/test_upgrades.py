@@ -11,6 +11,28 @@ from app.main import create_app
 from app.models import Base
 
 
+def test_google_activity_upgrade_keeps_credentials_and_does_not_reset_deadline(tmp_path, legacy_database):
+    from app.database import migrate_database
+    with legacy_database('0034_recipient_investigations') as connection:
+        connection.execute(text("""INSERT INTO external_connections
+            (id, issuer, subject, email, scopes, status, secret_reference, generation, updated_at, verified_at)
+            VALUES (1, 'https://accounts.google.com', 'existing-user', 'owner@example.test',
+            '["https://www.googleapis.com/auth/gmail.readonly"]', 'CONNECTED', 'existing-vault-reference',
+            7, '2026-01-01', '2026-01-01')"""))
+    engine = create_database(tmp_path)
+    try:
+        migrate_database(engine)
+        with engine.connect() as connection:
+            row = connection.exec_driver_sql('SELECT secret_reference, generation, status, scopes, last_used_at FROM external_connections').one()
+            assert row[:3] == ('existing-vault-reference', 7, 'CONNECTED')
+            assert 'gmail.readonly' in row.scopes and row.last_used_at
+        migrate_database(engine)
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql('SELECT last_used_at FROM external_connections').scalar_one() == row.last_used_at
+    finally:
+        engine.dispose()
+
+
 def payload(**overrides):
     return {"job_title": "Engineer", "company": "Example", "date_applied": "2026-09-18", "job_url": "https://example.com/jobs/1", **overrides}
 

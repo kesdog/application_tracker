@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.14.1 — Mail matching, recipient research and document tailoring
+
+- Improve incoming and sent-mail matching, multilingual lifecycle detection, sender filters and replay of unresolved messages after classifier upgrades.
+- Add durable recipient investigations with bounded source and mailbox evidence, renewable leases, agent handoff and an optional local Codex consumer.
+- Add reviewed AI follow-up and template generation using explicit provider/model choices, with revision checks before applying generated content.
+- Add a reusable document library and selected CV/letter text for tailoring, with bounded PDF/DOCX/text extraction.
+- Improve application cards, table/export filters, breadcrumbs, scrolling, settings and the independent phone interface.
+- Separate backend routes/runtime and frontend API/session/navigation responsibilities, with expanded regression coverage.
 
 - Expand the reusable release gate to Windows, Linux and both macOS architectures,
   with native frozen-process, installer, migration/recovery and production phone

@@ -3,15 +3,15 @@ from typing import NamedTuple
 from datetime import date
 from uuid import NAMESPACE_URL, uuid5
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app import applications
 from app.activity import record_event
 from app.followup_templates import current_settings
-from app.mailbox_evidence import MailEvidence, mail_reference, read_evidence
-from app.mailbox_matching import match_application
-from app.models import ActorType, Application, ApplicationStatus, InvalidationEvent, MailImportReceipt, TimelineEvent
+from app.mailbox_evidence import MAIL_CLASSIFIER_VERSION, MailEvidence, mail_reference, read_evidence
+from app.mailbox_matching import match_application, match_correspondence
+from app.models import ActorType, Application, ApplicationStatus, InvalidationEvent, MailImportReceipt, MailSenderFilter, TimelineEvent
 from app.schemas import ApplicationCreate, ApplicationUpdate
 
 
@@ -24,25 +24,28 @@ class ImportResult(NamedTuple):
 def _prepare_receipt(account: str, evidence: MailEvidence, receipt: MailImportReceipt | None = None) -> MailImportReceipt:
     receipt = receipt or MailImportReceipt(account=account, message_id=evidence.message_id)
     receipt.thread_id = evidence.thread_id
+    receipt.sender = evidence.sender
     receipt.subject = evidence.headers.get('subject', 'Application email')[:500]
     receipt.message_at = evidence.message_at
     # Start conservatively; only a supported, safe decision clears review.
     receipt.state = 'REVIEW'
     receipt.reason = 'No unique application match. Review this email.'
     receipt.lifecycle_applied = False
+    receipt.scanner_version = MAIL_CLASSIFIER_VERSION
     return receipt
 
 
 def _create_from_confirmation(session: Session, settings, account: str, evidence: MailEvidence, reference: str) -> Application | None:
     details = evidence.details
-    if not (evidence.is_confirmation and details.company and details.job_title and evidence.message_at):
+    applied_on = evidence.applied_on
+    if not (evidence.is_confirmation and details.company and details.job_title and applied_on):
         return None
     # Stable message identity prevents retry duplicates without merging a whole thread.
     application_id = str(uuid5(NAMESPACE_URL, f'application-tracker:gmail:{account}:{evidence.message_id}'))
     return applications.create_application(
         session, ApplicationCreate(
             company=details.company, job_title=details.job_title, intermediary=details.intermediary,
-            date_applied=evidence.applied_on, job_url=evidence.posting.get('job_url'),
+            date_applied=applied_on, job_url=evidence.posting.get('job_url'),
             source=evidence.posting.get('source'), email_reference=reference),
         settings=settings, actor_type=ActorType.SYSTEM, actor_reference='gmail-sync',
         commit=False, application_id=application_id,
@@ -72,7 +75,9 @@ def _lifecycle_changes(session: Session, app: Application, evidence: MailEvidenc
     differs = any(getattr(app, key) != value for key, value in decision.items())
     older_than_mail = latest_mail_decision and evidence.message_at and evidence.message_at <= latest_mail_decision
     older_than_human = latest_human_decision and evidence.message_at and evidence.message_at <= latest_human_decision
-    protected = not evidence.message_at or app.status == ApplicationStatus.CLOSED or older_than_mail or older_than_human
+    predates_application = evidence.email_on and evidence.email_on < app.date_applied
+    protected = (not evidence.message_at or app.status == ApplicationStatus.CLOSED
+                 or predates_application or older_than_mail or older_than_human)
 
     # Keep human/closed decisions and newer evidence authoritative. Repeating the
     # same status is harmless, but a conflicting older message needs human review.
@@ -103,11 +108,15 @@ def _record_source(session, app, evidence: MailEvidence, receipt, reference) -> 
     return True
 
 
-def _update_matched_application(session, settings, app, evidence: MailEvidence, receipt, reference) -> bool:
+def _update_matched_application(session, settings, app, evidence: MailEvidence, receipt, reference, *, related_only=False) -> bool:
     receipt.application_id = app.id
     # References can be saved even when a status decision still needs review.
     changes = _reference_changes(app, evidence, reference)
-    changes.update(_lifecycle_changes(session, app, evidence, receipt))
+    if related_only:
+        changes = {key: value for key, value in changes.items() if key == 'email_reference'}
+        receipt.reason = 'Related company or position found. Review before applying a status change.'
+    else:
+        changes.update(_lifecycle_changes(session, app, evidence, receipt))
     if changes:
         app = applications.update_application(
             session, app.id, ApplicationUpdate(**changes, expected_revision=app.revision),
@@ -122,26 +131,47 @@ def _update_matched_application(session, settings, app, evidence: MailEvidence, 
     return bool(changes) or source_added
 
 
-def reconcile_evidence(engine, settings, account, evidence: MailEvidence, *, mailbox_email=None) -> ImportResult:
+def reconcile_evidence(engine, settings, account, evidence: MailEvidence, *, mailbox_email=None, publicity=False) -> ImportResult:
     """Commit application, receipt and source history as one message transaction."""
     reference = mail_reference(evidence.message_id, mailbox_email)
     with Session(engine) as session:
+        session.execute(text('BEGIN IMMEDIATE'))
         receipt = session.get(MailImportReceipt, (account, evidence.message_id))
         if receipt and receipt.state != 'REVIEW':
             return ImportResult()
+        rule = session.get(MailSenderFilter, (account, evidence.sender)) if evidence.sender else None
+        if rule and rule.kind == 'ignore':
+            return ImportResult()
         receipt = _prepare_receipt(account, evidence, receipt)
+        if evidence.details.kind == 'JOB_ALERT' or evidence.sender and evidence.sender == (mailbox_email or '').casefold():
+            receipt.state = 'IGNORED'
+            receipt.reason = 'Automated job alert or newsletter.' if evidence.details.kind == 'JOB_ALERT' else 'Sent from the connected mailbox.'
+            session.add(receipt)
+            session.commit()
+            return ImportResult()
+        if publicity:
+            # A last-resort search only surfaces candidates for manual review.
+            receipt.reason = 'Found during the last-resort search. Review the original email before linking or creating an application.'
+            session.add(receipt)
+            session.commit()
+            return ImportResult()
         cutoff = date.fromisoformat(current_settings(session, settings)['mail_sync_not_before'])
         applied_on = date.fromisoformat(evidence.applied_on) if isinstance(evidence.applied_on, str) else evidence.applied_on
-        # Search timestamps describe delivery, not the application itself. Check
-        # the extracted application date before creating or updating any record.
-        if applied_on is not None and applied_on < cutoff:
+        # Do not import old submissions as new applications. A recent explicit
+        # outcome can still update an older application the user already tracks.
+        if ((evidence.email_on and evidence.email_on < cutoff)
+                or evidence.is_confirmation and applied_on is not None and applied_on < cutoff):
             receipt.state, receipt.reason = 'IGNORED', f'Application predates mail boundary {cutoff.isoformat()}.'
             session.add(receipt)
             session.commit()
             return ImportResult()
-        match = match_application(session, account, evidence, not_before=cutoff)
+        match = match_application(session, account, evidence, not_before=cutoff if evidence.is_confirmation else None)
+        related_only = False
+        if not match.application and not match.ambiguous and not evidence.is_confirmation:
+            match = match_correspondence(session, evidence)
+            related_only = True
         app, created, changed = match.application, False, False
-        if app and app.date_applied < cutoff:
+        if app and app.date_applied < cutoff and evidence.is_confirmation:
             receipt.state, receipt.reason = 'IGNORED', f'Application predates mail boundary {cutoff.isoformat()}.'
             receipt.application_id = app.id
             session.add(receipt)
@@ -160,7 +190,7 @@ def reconcile_evidence(engine, settings, account, evidence: MailEvidence, *, mai
                 app = _create_from_confirmation(session, settings, account, evidence, reference)
                 created = app is not None
             if app:
-                changed = _update_matched_application(session, settings, app, evidence, receipt, reference)
+                changed = _update_matched_application(session, settings, app, evidence, receipt, reference, related_only=related_only)
         session.add(receipt)
         # A failure rolls back the receipt too, so a retry cannot skip a partial write.
         session.commit()

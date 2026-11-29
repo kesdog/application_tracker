@@ -65,10 +65,11 @@ it('uses account-specific models and displays usage errors without erasing the c
   expect(api.testAI).toHaveBeenCalledWith('chatgpt', 'allowed-model')
   expect(wrapper.get('[role=alert]').text()).toContain('usage limit reached')
   expect(wrapper.get('[role=alert]').text()).toContain('120 seconds')
-  expect(wrapper.text()).toContain('Linked · owner@example.test')
+  expect(wrapper.get('.chatgpt-connection-status').text()).toContain('Connected')
+  expect(wrapper.get('.chatgpt-connection-status').text()).toContain('owner@example.test')
   expect(wrapper.find('a[href="https://chatgpt.com/settings/usage"]').exists()).toBe(true)
   vi.mocked(api.startChatGPT).mockRejectedValue(new Error('Connection unavailable'))
-  await button(wrapper, 'Continue with ChatGPT').trigger('click'); await flushPromises()
+  await button(wrapper, 'Re-oath').trigger('click'); await flushPromises()
   expect(api.startChatGPT).toHaveBeenCalledWith('issued-app')
 })
 
@@ -81,6 +82,60 @@ it('offers connector setup on hosted installs and handles callback cancellation 
   expect(wrapper.text()).toContain('ChatGPT connector setup')
   expect(wrapper.findAll('button').some(item => item.text() === 'Continue with ChatGPT')).toBe(false)
   expect(window.location.hash).not.toContain('ai_result')
-  await wrapper.get('a[href="#/settings?tab=agent&provider=claude"]').trigger('click')
+  const connector = wrapper.get('a[href="#/settings?tab=agent&provider=claude"]')
+  connector.element.addEventListener('click', event => event.preventDefault(), { once: true })
+  await connector.trigger('click')
   expect(wrapper.emitted('connector')).toEqual([['claude']])
+})
+
+it('focuses the sign-in result when returning to Connections', async () => {
+  const connected = fresh()
+  connected.chatgpt.connected = true
+  connected.chatgpt.can_use = true
+  vi.mocked(api.getAIConnections).mockResolvedValue(connected)
+  window.location.hash = '#/settings?tab=connections&provider=chatgpt&ai_result=connected'
+  const wrapper = mount(AIConnections, { global, attachTo: document.body })
+  await flushPromises()
+  const result = wrapper.get('.at-message.success')
+  expect(result.text()).toContain('ChatGPT connected')
+  expect(document.activeElement).toBe(result.element)
+  expect(window.location.hash).toBe('#/settings?tab=connections&provider=chatgpt')
+})
+
+it('refreshes a successful sign-in on return and clears the green status on disconnect', async () => {
+  const wrapper = mount(AIConnections, { global }); await flushPromises()
+  expect(wrapper.find('.pi-check-circle').exists()).toBe(false)
+  const connected = fresh()
+  Object.assign(connected.chatgpt, { connected: true, can_use: true, account: 'issued-app', email: 'owner@example.test', accounts: [{ id: 'issued-app', label: 'Owner account', connected: true }] })
+  vi.mocked(api.getAIConnections).mockResolvedValue(connected)
+  window.dispatchEvent(new Event('focus')); await flushPromises()
+  expect(wrapper.get('.chatgpt-connection-status').classes()).toContain('connected')
+  expect(wrapper.get('.pi-check-circle').attributes('aria-hidden')).toBe('true')
+  expect(button(wrapper, 'Re-oath').exists()).toBe(true)
+  expect(api.startChatGPT).not.toHaveBeenCalled()
+  vi.mocked(api.disconnectAI).mockResolvedValue({ connections: fresh(), message: 'ChatGPT disconnected.' })
+  await button(wrapper, 'Disconnect ChatGPT').trigger('click'); await flushPromises()
+  expect(wrapper.get('.chatgpt-connection-status').text()).toBe('Not connected')
+  expect(wrapper.find('.pi-check-circle').exists()).toBe(false)
+  expect(button(wrapper, 'Continue with ChatGPT').exists()).toBe(true)
+})
+
+it('keeps the initial sign-in action when choosing to add another account', async () => {
+  const connected = fresh()
+  Object.assign(connected.chatgpt, { connected: true, account: 'issued-app', accounts: [{ id: 'issued-app', label: 'Owner account', connected: true }] })
+  vi.mocked(api.getAIConnections).mockResolvedValue(connected)
+  const wrapper = mount(AIConnections, { global }); await flushPromises()
+  expect(button(wrapper, 'Re-oath').exists()).toBe(true)
+  await wrapper.get('select').setValue('')
+  expect(button(wrapper, 'Continue with ChatGPT').exists()).toBe(true)
+  window.dispatchEvent(new Event('focus')); await flushPromises()
+  expect(button(wrapper, 'Continue with ChatGPT').exists()).toBe(true)
+})
+
+it('does not claim callback success without a persisted connection', async () => {
+  window.location.hash = '#/settings?tab=connections&ai_result=connected'
+  const wrapper = mount(AIConnections, { global }); await flushPromises()
+  expect(wrapper.get('[role=alert]').text()).toContain('no saved connection was found')
+  expect(wrapper.find('.pi-check-circle').exists()).toBe(false)
+  expect(wrapper.find('.at-message.success').exists()).toBe(false)
 })

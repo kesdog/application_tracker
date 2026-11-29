@@ -1,12 +1,10 @@
 """One explicit human action: reconcile Gmail, then synchronize compact Drive records."""
 from concurrent.futures import ThreadPoolExecutor
-from calendar import monthrange
 from copy import deepcopy
 from datetime import datetime, timezone
 from threading import Event, RLock
 import time
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
@@ -14,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.followup_templates import current_settings
 from app.google_connection import GoogleConnectionError
-from app.mailbox_evidence import account_key, mail_boundary_timestamp, mail_reference
+from app.mail_filters import ignored_senders, publicity_senders, review_query, saved_filters
+from app.mailbox_evidence import account_key, mail_boundary_timestamp, mail_reference, months_before
 from app.mailbox_scan import GmailScan
 from app.models import MailImportReceipt, MailSyncBoundary, MailSyncScope, utc_now
 
@@ -22,19 +21,13 @@ from app.models import MailImportReceipt, MailSyncBoundary, MailSyncScope, utc_n
 class ApplicationSyncInput(BaseModel):
     model_config = ConfigDict(extra='forbid')
     lookback_months: int = Field(default=3, ge=1, le=120, strict=True)
-
-
-def months_before(timestamp, months, timezone_name):
-    """Calendar-month subtraction, clamped at month end, in workspace time."""
-    local = datetime.fromtimestamp(timestamp, ZoneInfo(timezone_name))
-    year, month = divmod(local.year * 12 + local.month - 1 - months, 12)
-    month += 1
-    return int(local.replace(year=year, month=month, day=min(local.day, monthrange(year, month)[1])).timestamp())
+    include_publicity: bool = False
 
 
 def _new_progress():
     return {'id': None, 'state': 'IDLE', 'phase': None, 'checked': 0, 'created': 0, 'updated': 0,
-            'review_count': 0, 'gmail': 'NOT_RUN', 'drive': 'NOT_RUN', 'warnings': [], 'finished_at': None,
+            'review_count': 0, 'publicity_count': 0, 'include_publicity': False,
+            'gmail': 'NOT_RUN', 'gmail_message': None, 'drive': 'NOT_RUN', 'warnings': [], 'finished_at': None,
             'mail_limit': None, 'limit_reached': False}
 
 
@@ -56,6 +49,7 @@ class ApplicationSync:
     def status(self):
         with self.lock:
             value = deepcopy(self.value)
+            run_email = self.run_email
         value['reviews'] = []
         value['gmail_checked_through'] = None
         value['gmail_scan_from'] = None
@@ -64,6 +58,11 @@ class ApplicationSync:
         connection = self.google.status()
         email = connection.get('email')
         value['gmail_account'] = email
+        value['gmail_ready'] = bool(email and connection.get('capabilities', {}).get('gmail_read'))
+        if not value['gmail_ready']:
+            value['gmail_message'] = connection.get('message') or 'Connect Google with Gmail read permission in Settings to import application emails.'
+        if email != run_email:
+            value['include_publicity'] = False
         account = account_key(email) if email else None
         if account:
             with Session(self.engine) as session:
@@ -75,20 +74,24 @@ class ApplicationSync:
                     value['lookback_months'] = scope.lookback_months
                 if boundary:
                     value['gmail_checked_through'] = datetime.fromtimestamp(boundary.checked_through, timezone.utc).isoformat().replace('+00:00', 'Z')
-                query = select(MailImportReceipt).where(MailImportReceipt.account == account, MailImportReceipt.state == 'REVIEW')
+                rules = saved_filters(session, account)
+                publicity = publicity_senders(rules)
+                query = review_query(account, publicity, ignored=ignored_senders(rules))
+                publicity_query = review_query(account, publicity, show_publicity=True)
                 value['review_count'] = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+                value['publicity_count'] = session.scalar(select(func.count()).select_from(publicity_query.subquery())) or 0
                 value['reviews'] = [{'message_id': row.message_id, 'subject': row.subject, 'reason': row.reason,
                     'url': mail_reference(row.message_id, email)}
                     for row in session.scalars(query.order_by(MailImportReceipt.message_at.desc()).limit(20))]
         return value
 
-    def start(self, lookback_months=3):
+    def start(self, lookback_months=3, *, include_publicity=False):
         with self.lock:
             if self.value['state'] == 'RUNNING':
                 return deepcopy(self.value)
             if self.closed.is_set():
                 raise ValueError('The application is shutting down. Restart it before syncing.')
-            lookback_months = ApplicationSyncInput(lookback_months=lookback_months).lookback_months
+            options = ApplicationSyncInput(lookback_months=lookback_months, include_publicity=include_publicity)
             connection = self.google.status()
             self.run_email = connection.get('email') if connection['capabilities'].get('gmail_read') else None
             with Session(self.engine) as session:
@@ -98,12 +101,12 @@ class ApplicationSync:
                 if self.run_email:
                     account = account_key(self.run_email)
                     if session.get(MailSyncBoundary, account) is None and session.get(MailSyncScope, account) is None:
-                        session.add(MailSyncScope(account=account, lookback_months=lookback_months,
+                        session.add(MailSyncScope(account=account, lookback_months=options.lookback_months,
                             scan_after=max(mail_boundary_timestamp(general),
-                                           months_before(self.clock(), lookback_months, general['timezone']))))
+                                           months_before(self.clock(), options.lookback_months, general['timezone']))))
                 session.commit()
             self.value = {**_new_progress(), 'id': str(uuid4()), 'state': 'RUNNING',
-                          'phase': 'GMAIL', 'mail_limit': mail_limit}
+                          'phase': 'GMAIL', 'mail_limit': mail_limit, 'include_publicity': options.include_publicity}
             self.executor.submit(self.run)
             return deepcopy(self.value)
 
@@ -119,8 +122,9 @@ class ApplicationSync:
         connection = self.google.status()
         email = connection.get('email')
         if not connection['capabilities'].get('gmail_read') or not email:
-            self.change(gmail='SETUP_REQUIRED')
-            self.warning('Connect Google with Gmail read permission in Settings to import application emails.')
+            message = connection.get('message') or 'Connect Google with Gmail read permission in Settings to import application emails.'
+            self.change(gmail='SETUP_REQUIRED', gmail_message=message)
+            self.warning(message)
             return
         if email != self.run_email:
             raise GoogleConnectionError('The Google account changed after this sync started. Start a new sync for the selected account.')
@@ -131,7 +135,7 @@ class ApplicationSync:
             # Resolve live status each time; account changes must invalidate ongoing reads.
             connection_status=lambda: self.google.status(),
         )
-        scan.run()
+        scan.run(include_publicity=self.value['include_publicity'])
 
     def run_drive(self):
         deadline = time.monotonic() + 120
@@ -159,9 +163,10 @@ class ApplicationSync:
         try:
             self.gmail()
         except Exception as exc:
+            message = str(exc) if isinstance(exc, GoogleConnectionError) else 'Gmail import stopped. Completed changes are saved; try again.'
             self.change(gmail='SETUP_REQUIRED' if isinstance(exc, GoogleConnectionError)
-                        and exc.kind == 'setup_required' else 'FAILED')
-            self.warning(str(exc) if isinstance(exc, GoogleConnectionError) else 'Gmail import stopped. Completed changes are saved; try again.')
+                        and exc.kind == 'setup_required' else 'FAILED', gmail_message=message)
+            self.warning(message)
 
     def _push_drive(self):
         self.change(phase='DRIVE')

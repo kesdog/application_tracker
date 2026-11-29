@@ -1,4 +1,9 @@
 """Shared synthetic data and credential stores; never access a real workspace."""
+from io import BytesIO
+
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
 from app.google_connection import GoogleConnectionError
 
 
@@ -52,3 +57,18 @@ def save_settings(client, **changes):
     response = client.put('/api/settings/general', json={**values, **changes, 'expected_revision': revision})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def sample_pdf(label: bytes = b'') -> bytes:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=300, height=300)
+    if label:
+        font = DictionaryObject({NameObject('/Type'): NameObject('/Font'), NameObject('/Subtype'): NameObject('/Type1'),
+                                 NameObject('/BaseFont'): NameObject('/Helvetica')})
+        page[NameObject('/Resources')] = DictionaryObject({NameObject('/Font'): DictionaryObject({NameObject('/F1'): writer._add_object(font)})})
+        stream = DecodedStreamObject()
+        stream.set_data(b'BT /F1 12 Tf 30 200 Td (' + label + b') Tj ET')
+        page[NameObject('/Contents')] = writer._add_object(stream)
+    pdf = BytesIO()
+    writer.write(pdf)
+    return pdf.getvalue()

@@ -1,7 +1,6 @@
 """Google login orchestration; connection use and OAuth session storage are separate."""
 import base64
 import hashlib
-import hmac
 import secrets
 import time
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.google_connection import GoogleConnectionError, ISSUER, SCOPES, TOKEN_URL
 from app.models import ExternalConnection, utc_now
 from app.oauth_sessions import OAuthSessionError, OAuthSessionManager
+from app.google_identity import validate_identity
 
 
 @dataclass
@@ -45,6 +45,10 @@ class GoogleLoginManager:
             if not item:
                 item = ExternalConnection(id=1, generation=0, scopes=[], status='DISCONNECTED')
                 session.add(item)
+            else:
+                # Expire the previous grant before assigning this flow's
+                # generation so a worker cannot invalidate fresh consent later.
+                self.connection._expire_idle(item)
             item.generation += 1
             item.updated_at = utc_now()
             session.commit()
@@ -90,12 +94,7 @@ class GoogleLoginManager:
     def _validate_grant(self, tokens, pending):
         try:
             identity = self.connection.verifier(tokens['id_token'], self.connection.settings.google_client_id)
-            if (identity.get('iss') not in {ISSUER, 'accounts.google.com'}
-                    or identity.get('aud') != self.connection.settings.google_client_id
-                    or not isinstance(identity.get('sub'), str) or not identity.get('sub') or identity.get('email_verified') is not True
-                    or not isinstance(identity.get('nonce'), str)
-                    or not hmac.compare_digest(identity['nonce'], pending.nonce)):
-                raise ValueError
+            validate_identity(identity, self.connection.settings.google_client_id, pending.nonce)
             if pending.subject and pending.subject != identity['sub']:
                 raise GoogleConnectionError('This is a different Google account. Reconnect the linked account, or disconnect it explicitly before changing accounts.')
             granted = set(tokens.get('scope', '').split())
@@ -120,8 +119,10 @@ class GoogleLoginManager:
             self.connection.store.put(reference, secret)
             item.issuer, item.subject, item.email = ISSUER, identity['sub'], identity.get('email')
             item.scopes, item.secret_reference = scopes, reference
+            item.requested_capabilities = pending.capabilities
             item.status = 'CONNECTED' if len(scopes) == len(pending.capabilities) else 'PARTIAL'
             item.updated_at = item.verified_at = utc_now()
+            item.last_used_at = utc_now()
             session.commit()
         if old_ref:
             self.connection.store.delete(old_ref)

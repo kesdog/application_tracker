@@ -5,6 +5,7 @@ import PhoneApp from '../../src/phone/PhoneApp.vue'
 import { IndexedReplicaStore } from '../../src/phone/core/storage'
 import type { RecordState } from '../../src/phone/core/storage'
 import { fixture } from './support'
+import { setLocale } from '../../src/i18n'
 const model = vi.hoisted(() => ({ paired: true, unlocked: false, rows: [] as RecordState[], connected: false,
   auth: { connect: vi.fn(), clear: vi.fn(), identity: vi.fn() },
   engine: { status: vi.fn(), records: vi.fn(), pair: vi.fn(), unlock: vi.fn(), edit: vi.fn(), lock: vi.fn(), sync: vi.fn(), syncing: false, get unlocked() { return model.unlocked } },
@@ -26,7 +27,7 @@ beforeEach(() => {
   model.auth.connect.mockImplementation(async () => { model.connected = true; return model.auth.identity() })
   model.auth.clear.mockImplementation(() => { model.connected = false })
 })
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
+afterEach(() => { setLocale('en'); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 function button(wrapper: ReturnType<typeof mount>, text: string) { return wrapper.findAll('button').find(item => item.text().includes(text))! }
 function application(reason: string | null = null): RecordState {
   const result = fixture.cases.find((sample: any) => sample.name === (reason ? 'competing' : 'root')).expected
@@ -48,7 +49,8 @@ it('unlocks cached records without Google and clears sensitive views on lock', a
 it('edits a reactive record with its reviewed heads and queues a local save', async () => {
   model.rows = [application()]; model.unlocked = true
   const wrapper = mount(PhoneApp); await flushPromises()
-  await button(wrapper, 'Edit application').trigger('click'); await flushPromises()
+  await wrapper.get('.records button').trigger('click'); await flushPromises()
+  expect(wrapper.get('.editor h3').text()).toBe('Edit record · Application')
   const field = wrapper.findAll('label').find(item => item.text() === 'Company')!.get('input')
   await field.setValue('Edited from phone form')
   await wrapper.get('.editor').trigger('submit'); await flushPromises()
@@ -85,6 +87,20 @@ it('shows an explicit HTTPS requirement instead of opening a broken pairing flow
   vi.stubGlobal('isSecureContext', false)
   const wrapper = mount(PhoneApp); await flushPromises()
   expect(wrapper.text()).toContain('needs HTTPS'); expect(wrapper.find('form').exists()).toBe(false)
+})
+
+it('switches phone setup hints to French while advanced recovery stays collapsed', async () => {
+  model.paired = false
+  vi.spyOn(IndexedReplicaStore.prototype, 'metadata').mockResolvedValue(undefined)
+  const wrapper = mount(PhoneApp); await flushPromises()
+  expect(wrapper.text()).toContain('Scan your desktop QR')
+  await wrapper.get('.phone-language select').setValue('fr')
+  expect(wrapper.text()).toContain('Scannez le code QR du poste de travail')
+  expect(wrapper.text()).toContain('ouvrez Paramètres → Téléphone')
+  expect(document.documentElement.lang).toBe('fr')
+  const recovery = wrapper.get('main > details')
+  expect(recovery.attributes('open')).toBeUndefined()
+  expect(recovery.get('summary').text()).toBe('Récupération manuelle avancée')
 })
 
 it('a scanned QR connects, enrolls and downloads from one submit without key entry', async () => {

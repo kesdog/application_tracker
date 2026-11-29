@@ -26,6 +26,10 @@ def create_database(data_dir: Path) -> Engine:
 
     @event.listens_for(engine, "connect")
     def configure_sqlite(connection, _record):
+        # SQLite's built-in lower() only folds ASCII. Match the same Unicode
+        # case folding used for filter inputs, without changing stored text.
+        connection.create_function('casefold', 1, lambda value: value.casefold() if isinstance(value, str) else value,
+                                   deterministic=True)
         cursor = connection.cursor()
         try:
             mode = cursor.execute("PRAGMA journal_mode=WAL").fetchone()[0]

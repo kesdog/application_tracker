@@ -42,6 +42,33 @@ def test_free_text_searches_application_metadata(client):
         assert [item["id"] for item in client.get("/api/applications", params={"q": term}).json()] == [application["id"]], term
 
 
+@pytest.mark.parametrize(('field', 'term'), [
+    ('q', 'école'), ('q', 'strasse'), ('q', 'études'),
+    ('company', 'école'), ('title', 'développeur'), ('location', 'évry'),
+    ('source', 'réseau'), ('remote_policy', 'télétravail'), ('contract_type', 'équipe'),
+    ('document_filename', 'études'),
+])
+def test_unicode_filters_match_the_same_records_in_the_table_and_export(client, field, term):
+    import csv
+    from io import StringIO
+
+    record = create_application(client, title='DÉVELOPPEUR', company='ÉCOLE Straße',
+        location='ÉVRY', source='RÉSEAU', remote_policy='TÉLÉTRAVAIL',
+        contract_type='ÉQUIPE', description='ÉTUDES')
+    create_application(client, company='Other', title='Designer')
+    uploaded = client.post(f"/api/applications/{record['id']}/documents", data={
+        'document_type': 'CV', 'filename': 'ÉTUDES.pdf', 'external_reference': 'https://example.com/cv',
+    })
+    assert uploaded.status_code == 201, uploaded.text
+    params = {field: term}
+    response = client.get('/api/applications', params=params)
+    assert response.status_code == 200, response.text
+    assert [row['id'] for row in response.json()] == [record['id']]
+    exported = client.get('/api/exports/applications.csv', params=params)
+    assert exported.status_code == 200
+    assert [row['Company'] for row in csv.DictReader(StringIO(exported.text))] == [record['company']]
+
+
 @pytest.mark.parametrize("category, matching, other", [
     ("CDI", ["CDI", "Permanent", "Full-time", "Contrat à durée indéterminée"], ["CDD", "Stage", "Temps partiel"]),
     ("CDD", ["CDD", "Fixed term", "Contrat à durée déterminée"], ["CDI", "Stage"]),

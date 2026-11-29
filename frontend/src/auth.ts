@@ -1,39 +1,17 @@
 import { t } from './i18n'
 import { reactive } from 'vue'
 
-export interface SessionStatus { enabled: boolean; authenticated: boolean; csrf_token: string | null }
+import { SessionManager, createSessionState } from './session/manager'
+import type { SessionStatus } from './session/manager'
+export type { SessionStatus } from './session/manager'
 
-/** One in-memory session shared by the root, API client and event stream. */
-export class BrowserSessionManager {
-  readonly state = reactive({ enabled: false, authenticated: false, checking: true, loaded: false, csrf: '', error: '' })
-  private revision = 0
-
-  snapshot() { return this.revision }
-  beginTransition() { this.state.checking = false; return ++this.revision }
-  isCurrent(revision: number) { return revision === this.revision }
-
-  accept(body: SessionStatus, revision = this.revision) {
-    if (!this.isCurrent(revision)) return
-    if (typeof body?.enabled !== 'boolean' || typeof body?.authenticated !== 'boolean' || (body.enabled && body.authenticated && (typeof body.csrf_token !== 'string' || !body.csrf_token))) throw new Error(t("Unexpected sign-in response. Try again."))
-    Object.assign(this.state, { enabled: body.enabled, authenticated: body.authenticated, csrf: body.csrf_token ?? '', loaded: true, checking: false, error: '' })
-  }
-
-  withHeaders(options: RequestInit): RequestInit {
-    if (!this.state.csrf || ['GET', 'HEAD', 'OPTIONS'].includes((options.method ?? 'GET').toUpperCase())) return options
-    const headers = new Headers(options.headers)
-    headers.set("X-CSRF-Token", this.state.csrf)
-    return { ...options, headers }
-  }
-
-  expire() {
-    this.beginTransition()
-    if (this.state.enabled) Object.assign(this.state, { authenticated: false, csrf: '', checking: false, error: 'Your session ended. Sign in again to continue.' })
-  }
-
-  confirmSignOut(revision: number) {
-    if (!this.isCurrent(revision)) return
-    this.beginTransition()
-    Object.assign(this.state, { authenticated: false, csrf: '', checking: false, error: '' })
+/** Vue and localization adapter for the portable session core. */
+export class BrowserSessionManager extends SessionManager {
+  constructor() {
+    super(reactive(createSessionState()), {
+      invalidResponse: () => t('Unexpected sign-in response. Try again.'),
+      expired: () => 'Your session ended. Sign in again to continue.',
+    })
   }
 }
 

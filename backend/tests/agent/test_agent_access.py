@@ -145,12 +145,16 @@ def test_sse_event_after_agent_mutation_contains_only_refetch_id(setup):
     assert client.put("/api/settings/agent/permissions", json=permissions).status_code == 200
     created = agent_call(client, token, "create_application", {"application": draft()}).json()
     with Session(app.state.engine) as session:
-        event = session.scalar(select(InvalidationEvent).order_by(InvalidationEvent.id.desc()))
+        event = session.scalar(select(InvalidationEvent).where(
+            InvalidationEvent.topic == "application.created", InvalidationEvent.application_id == created["id"])
+            .order_by(InvalidationEvent.id.desc()))
         assert event.topic == "application.created"
         assert event.application_id == created["id"]
+        event_cursor = event.id - 1
 
     async def read_event():
-        stream = invalidation.stream(app.state.engine, cursor=0)
+        # Recipient workers can publish earlier events concurrently.
+        stream = invalidation.stream(app.state.engine, cursor=event_cursor)
         await anext(stream)
         message = await anext(stream)
         await stream.aclose()

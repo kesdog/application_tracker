@@ -16,6 +16,18 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+class InactivityPolicy:
+    """Persist last activity in the host store; reads do not extend a deadline."""
+    def __init__(self, *, lifetime=timedelta(days=14), clock=None):
+        if lifetime <= timedelta(0):
+            raise ValueError('Inactivity lifetime must be positive')
+        self.lifetime = lifetime
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def expired(self, last_activity: datetime) -> bool:
+        return last_activity + self.lifetime <= self.clock()
+
+
 @dataclass(frozen=True, repr=False)
 class SessionGrant:
     reference: str

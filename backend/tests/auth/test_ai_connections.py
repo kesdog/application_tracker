@@ -75,6 +75,8 @@ def test_oauth_registration_is_bound_single_use_and_returns_no_tokens(ai):
     assert returning['ext_agent_host_id'] == host
     assert returning['client_id'] == ['oaiapp_fixture']
     assert 'agent_name_hint' not in returning
+    assert returning['id_token_hint'] == ['signed-id']
+    assert returning['login_hint'] == ['owner@example.test']
 
 
 @pytest.mark.parametrize('failure', ['denied', 'missing_client', 'changed_client', 'identity', 'stale'])
@@ -192,21 +194,35 @@ def test_disconnect_stops_pending_signins_and_retains_registration_on_revocation
         service.finish(params['state'][0], 'code', 'oaiapp_fixture', 'browser', 'owner')
 
 
-@pytest.mark.parametrize('mutation', [None, 'nonce', 'aud', 'iss', 'exp', 'signature', 'alg'])
-def test_real_signature_and_claim_validation(ai, mutation):
-    service, _ = ai
+@pytest.fixture
+def token_signer():
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     numbers = private.public_key().public_numbers()
     encode = lambda value: base64.urlsafe_b64encode(value).decode().rstrip('=')
     key = {'kid': 'fixture', 'kty': 'RSA', 'n': encode(numbers.n.to_bytes(256, 'big')), 'e': encode(numbers.e.to_bytes(3, 'big'))}
+
+    def sign(claims, *, algorithm='RS256', corrupt=False):
+        header = {'kid': 'fixture', 'alg': algorithm}
+        parts = [encode(json.dumps(header).encode()), encode(json.dumps(claims).encode())]
+        signature = private.sign('.'.join(parts).encode(), padding.PKCS1v15(), hashes.SHA256())
+        return '.'.join([*parts, encode(b'incorrect' if corrupt else signature)])
+
+    return key, sign
+
+
+@pytest.mark.parametrize('mutation', [None, 'nonce', 'aud', 'aud_other_list', 'aud_extra', 'iss', 'exp', 'signature', 'alg'])
+def test_real_signature_and_claim_validation(ai, mutation, token_signer):
+    service, _ = ai
+    key, sign = token_signer
     service.transport = httpx.MockTransport(lambda r: httpx.Response(200, json={'keys': [key]}))
-    header = {'kid': 'fixture', 'alg': 'none' if mutation == 'alg' else 'RS256'}
     claims = {'iss': ISSUER, 'aud': 'oaiapp_fixture', 'sub': 'subject-1', 'exp': time.time() + 300, 'nonce': 'nonce'}
     if mutation in claims:
         claims[mutation] = 0 if mutation == 'exp' else 'incorrect'
-    parts = [encode(json.dumps(header).encode()), encode(json.dumps(claims).encode())]
-    signature = private.sign('.'.join(parts).encode(), padding.PKCS1v15(), hashes.SHA256())
-    token = '.'.join([*parts, encode(b'incorrect' if mutation == 'signature' else signature)])
+    if mutation == 'aud_other_list':
+        claims['aud'] = ['oaiapp_other']
+    if mutation == 'aud_extra':
+        claims['aud'] = ['oaiapp_fixture', 'oaiapp_other']
+    token = sign(claims, algorithm='none' if mutation == 'alg' else 'RS256', corrupt=mutation == 'signature')
     if mutation:
         with pytest.raises(AIConnectionError):
             service.verify_identity(token, 'oaiapp_fixture', 'nonce')
@@ -214,7 +230,8 @@ def test_real_signature_and_claim_validation(ai, mutation):
         assert service.verify_identity(token, 'oaiapp_fixture', 'nonce')['sub'] == 'subject-1'
 
 
-def test_routes_require_owner_origin_and_never_echo_secrets(tmp_path):
+@pytest.mark.parametrize('allowed', [False, True])
+def test_routes_require_owner_origin_and_never_echo_secrets(tmp_path, allowed, token_signer):
     store = MemorySecrets()
     app = create_app(Settings(app_data_dir=tmp_path, _env_file=None), ai_store=store)
     with TestClient(app, base_url=ORIGIN) as client:
@@ -226,9 +243,34 @@ def test_routes_require_owner_origin_and_never_echo_secrets(tmp_path):
         started = client.post(BASE + '/chatgpt/start', json={}, headers=HEADERS)
         params = parse_qs(urlsplit(started.json()['authorization_url']).query)
         assert 'HttpOnly' in started.headers['set-cookie']
-        result = client.get(BASE + '/chatgpt/callback', params={'state': params['state'][0], 'error': 'access_denied'}, follow_redirects=False)
-        assert result.status_code == 303 and 'ai_result=permission' in result.headers['location']
-        assert 'auth-code' not in result.text
+        callback = {'state': params['state'][0], 'error': 'access_denied'}
+        if allowed:
+            callback = {'state': params['state'][0], 'code': 'private-code', 'client_id': 'oaiapp_fixture'}
+            key, sign = token_signer
+            id_token = sign({'iss': ISSUER, 'aud': ['oaiapp_fixture'], 'sub': 'subject-1',
+                             'exp': time.time() + 300, 'nonce': params['nonce'][0]})
+
+            def provider(request):
+                if request.method == 'GET':
+                    return httpx.Response(200, json={'keys': [key]})
+                return httpx.Response(200, json={'access_token': 'private-access', 'id_token': id_token,
+                                                'token_type': 'Bearer', 'expires_in': 3600})
+
+            app.state.ai_connections.transport = httpx.MockTransport(provider)
+        result = client.get(BASE + '/chatgpt/callback', params=callback, follow_redirects=False)
+        assert result.status_code == 200 and result.headers['content-type'].startswith('text/html')
+        assert 'location' not in result.headers and result.headers['referrer-policy'] == 'no-referrer'
+        outcome = 'connected' if allowed else 'permission'
+        assert f'href="/#/settings?tab=connections&amp;provider=chatgpt&amp;ai_result={outcome}"' in result.text
+        assert 'src="/api/connections/ai/chatgpt/return.js"' in result.text
+        assert not any(secret in result.text for secret in (params['state'][0], 'private-code', 'private-access'))
+        if allowed:
+            assert id_token not in result.text
+        assert client.get(BASE).json()['chatgpt']['connected'] == allowed
+        assert 'Max-Age=0' in result.headers['set-cookie']
+        script = client.get(BASE + '/chatgpt/return.js')
+        assert script.headers['cache-control'] == 'no-store'
+        assert "window.location.replace(document.getElementById('return-to-connections').href)" in script.text
         store.fail = True
         assert client.get(BASE).status_code == 409
         assert client.get('/api/applications').status_code == 200

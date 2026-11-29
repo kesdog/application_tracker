@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { t, messageText, errorText } from './i18n'
 
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, useId } from 'vue'
 import Button from 'primevue/button'
 import ActiveApplicationFilters from './components/applications/ActiveApplicationFilters.vue'
 import { getDashboard, listApplications, type Application, type ApplicationFilters, type DashboardData } from './api'
 import ApplicationFocus from './ApplicationFocus.vue'
 import ApplicationTable from './components/applications/ApplicationTable.vue'
 import ApplicationSyncControl from './components/applications/ApplicationSyncControl.vue'
-import { tablePreferences, updateTablePreferences } from './settings/tablePreferences'
 import TablePreferences from './components/settings/TablePreferences.vue'
 import ApplicationFilterForm from './ApplicationFilters.vue'
 import { activeFilterLabels, appliedFilters, blankFilters } from './applicationFilters'
@@ -24,6 +23,8 @@ const dashboard = ref<DashboardData | null>(null)
 const loading = ref(false)
 const loadError = ref('')
 const filters = reactive<ApplicationFilters>({ ...appliedFilters })
+const filterPanelId = useId()
+const filtersOpen = ref(false)
 const overdueIds = computed(() => new Set(dashboard.value?.overdue_followups.map(item => item.application.id) ?? []))
 const activeFilters = computed(() => activeFilterLabels(appliedFilters))
 const hasFilters = computed(() => activeFilters.value.length > 0)
@@ -65,21 +66,36 @@ onUnmounted(() => {
 <template>
   <ApplicationFocus v-if="focusedId" :key="focusedId" :id="focusedId" />
   <section v-else aria-labelledby="applications-title">
-    <div class="page-heading"><div><h2 id="applications-title">{{ t("All applications") }}</h2></div><Button as="a" href="#/applications/new" :label="t('Add application')" icon="pi pi-plus" /></div>
-    <p class="intro">{{ t("Track every role, follow-up, and next step.") }}</p>
-    <div class="list-tools"><ApplicationFilterForm :filters="filters" :loading="loading" @apply="applyFilters" @clear="clearFilters" />
-
-    <TablePreferences /><Button v-if="tablePreferences.columns.some(column => !['outcome', 'nextAction'].includes(column))" type="button" severity="secondary" text icon="pi pi-align-justify" :label="t('Simple view')" @click="updateTablePreferences({ columns: ['outcome', 'nextAction'] })" /></div>
+    <div class="page-heading"><div><h2 id="applications-title" class="sr-only">{{ t("All applications") }}</h2></div><Button as="a" href="#/applications/new" :label="t('Add application')" icon="pi pi-plus" /></div>
+    <div class="list-heading">
+      <div class="list-tools">
+        <span class="record-count" aria-live="polite">{{ hasFilters ? t('{p0} matching applications', { p0: applications.length }) : t('{p0} applications', { p0: applications.length }) }}</span>
+        <Button type="button" class="mobile-icon-button" severity="secondary" outlined icon="pi pi-filter" :label="t('Filters')" :aria-label="t('Filters')" :title="t('Filters')" :aria-expanded="filtersOpen" :aria-controls="filterPanelId" @click="filtersOpen = !filtersOpen" />
+        <TablePreferences />
+      </div>
+      <ApplicationSyncControl @changed="refresh()" />
+    </div>
+    <ApplicationFilterForm v-show="filtersOpen" :id="filterPanelId" embedded :filters="filters" :loading="loading" @apply="applyFilters" @clear="clearFilters" />
     <ActiveApplicationFilters :filters="appliedFilters" :loading="loading" @remove="removeFilter" @clear="clearFilters" />
-    <div class="list-heading"><span aria-live="polite">{{ applications.length }} {{ applications.length === 1 ? 'application' : 'applications' }}{{ hasFilters ? t(" matched") : '' }}</span><ApplicationSyncControl @changed="refresh()" /></div>
     <p v-if="loadError" class="at-message error" role="alert">{{ errorText(loadError) }}</p>
     <ApplicationTable :applications="applications" :dashboard="dashboard" :overdue-ids="overdueIds" :loading="loading" :has-filters="hasFilters" :error="Boolean(loadError)" />
   </section>
 </template>
 <style scoped>
-@layer legacy {
-.page-heading, .list-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; }
-.list-tools { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; margin-block:16px; }.list-tools :deep(details) { margin:0; }.list-tools :deep(details[open]) { flex:1 1 100%; }.list-tools :deep(summary) { padding:10px 14px; font-size:13px; }
-.list-heading { margin:16px 0 12px; font-size:14px; color:var(--at-text-muted); }
+.list-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px 16px; flex-wrap:wrap; margin:16px 0 12px; }
+.list-tools { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; min-width:0; }
+.record-count { display:flex; align-items:center; min-height:44px; padding-inline-end:4px; font-size:14px; color:var(--at-text-muted); }
+.list-tools > button { min-height:44px; }
+.list-tools > :deep(.table-preferences) { margin:0; }
+.list-tools :deep(.table-preferences > summary) { min-height:44px; padding:12px 14px; }
+@media (max-width:760px) {
+  .list-heading { display:grid; grid-template-columns:44px 46px minmax(44px,1fr); gap:12px 8px; }
+  .list-tools, .list-heading :deep(.application-sync) { display:contents; }
+  .record-count { grid-column:1 / -1; min-height:auto; }
+  .list-heading :deep(.application-sync > :not(.mobile-icon-button)), .list-heading :deep(.table-preferences[open]) { grid-column:1 / -1; }
+  .list-heading :deep(.mobile-icon-button) { justify-self:start; }
+}
+@media (max-width:520px) {
+  .record-count { flex-basis:100%; min-height:auto; }
 }
 </style>

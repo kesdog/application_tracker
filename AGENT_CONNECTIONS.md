@@ -7,6 +7,32 @@ tracker. A product login is separate from tracker authorization and Google conse
 Regenerating this token immediately revokes every client using it. Disconnecting
 one client does not change the other, the permission profile or the Google account.
 
+## ChatGPT sign-in and tracker authorization
+
+Settings → Connections → Continue with ChatGPT enables the app's AI generation
+using eligible ChatGPT plan usage. It does not connect an external agent to the
+tracker. OpenAI OAuth tokens are for OpenAI services; the tracker accepts only its
+own generated agent bearer token. Use both connections when you want in-app AI
+and an external MCP agent. An OAuth-only MCP client still needs a compatible
+gateway; the tracker does not advertise an OAuth authorization server.
+
+## Workflow parity
+
+REST and MCP share application creation, revision-checked edits, notes, tasks,
+interviews, timelines, recipient research and follow-up drafting. Agents can edit
+notes, reschedule or reopen tasks, and update follow-up recipients, channels,
+due dates, snoozes and archives through `update_note`, `update_task` and
+`update_followup`. These use the same domain services and audit trail as the UI.
+`update_followup` requires `expected_revision`; approval remains a human action.
+`mark_followup_sent` records an already sent message and never transmits email.
+
+For tailoring, call `list_library_documents`, then pass up to two selected
+`library_document_ids` to `get_followup_request`. This provides the same selected
+CV/letter evidence as the human editor. Return the selection with
+`report_followup_result` so the recorded context matches the generated message.
+Application deletion, account/permission management, document uploads and
+follow-up approval remain human-only operations.
+
 ## Local Codex (stdio)
 
 Keep the plaintext token in the launching process's protected environment, outside

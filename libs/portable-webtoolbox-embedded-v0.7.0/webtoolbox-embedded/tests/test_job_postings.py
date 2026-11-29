@@ -260,3 +260,12 @@ async def test_background_status_job_handle(fake_web, monkeypatch):
         result = await handle.result()
         assert result["status"] == "LIVE"
         assert web.job(handle.id) is not None
+def test_regional_indeed_urls_are_classified_as_individual_postings():
+    from webtoolbox.job_postings import platform_of, job_route, canonical_job_url
+    for domain in ('indeed.fr', 'indeed.co.uk', 'indeed.de', 'indeed.com'):
+        url = f'https://fr.{domain}/viewjob?jk=abcdef1234567890&utm_source=test'
+        assert platform_of(url) == 'indeed'
+        assert job_route(url)['kind'] == 'specific'
+        assert 'jk=abcdef1234567890' in canonical_job_url(url)
+        assert job_route(f'https://fr.{domain}/viewjob?from=search')['kind'] == 'non_job'
+        assert job_route(f'https://fr.{domain}/jobs?jk=abcdef1234567890')['kind'] == 'non_job'

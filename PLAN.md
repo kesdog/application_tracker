@@ -949,3 +949,15 @@ V1 is complete when all of the following work without directly manipulating the 
 - Include the curated posting benchmark, limitations and six opt-in bound company-site profiles. Raw caches, HTML and private tracker inventories remain local. Profile adoption in the tracker is a later implementation step.
 - Isolate the vendored seed-only cooldown test with an empty job-query profile; leave production matching behavior as supplied.
 - Validate the exact staged snapshot with the full gate before committing and pushing to main. Publication does not restart or deploy the tracker.
+
+# Evidence-based follow-up tailoring (2026-11-02)
+
+- Keep the global template and prepared message; provide saved posting details and bounded, application-scoped CV and cover-letter text to the optional AI request. Preserve manual review, language, per-job instructions and revision checks.
+- Expose source availability and linked/unreadable/truncated status before copying; make the private document sharing explicit. Do not fetch linked files or job pages automatically. Draft-only tasks retain no extracted document text.
+- Cover PDF, DOCX, text, missing and linked evidence, stale documents, source isolation, review workflow, and offline UI. Keep dependencies locked and include document consumers in test selection.
+
+# Generate tailored follow-ups and shared CV (2026-11-05)
+
+- Add an explicit AI generation action using connected ChatGPT or Claude and a selected available model. Send bounded relevant evidence, show an editable preview and apply through revision-checked follow-up reconciliation. Never send email.
+- Add one replaceable general CV in follow-up settings, use it together with application CVs and letters, protect provider credentials and human-only routes, include the CV in backups, and invalidate stale previews when evidence changes.
+- Validate both mocked providers, source isolation, review and concurrency boundaries, provider failures, shared-CV upload/removal/backup, frontend controls and the owning test segments.

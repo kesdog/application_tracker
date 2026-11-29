@@ -92,8 +92,18 @@ def test_creation_queues_after_message_preparation_and_known_recipients_skip_dis
     item = followup(client, app)
     assert item['subject'] and item['body'] and item['prepared_at']
     assert state['job']['state'] == 'QUEUED'
-    known = application(client, contact_email='known@example.com')
+    known = application(client, contact_email='known@example.com', job_url='https://example.com/jobs/known')
     assert client.get(f"/api/applications/{known['id']}/recipients").json()['job'] is None
+
+    missing_posting = application(client, contact_email='known@example.com', max_followup_suggestions=0)
+    assert client.get(f"/api/applications/{missing_posting['id']}/recipients").json()['job']['state'] == 'QUEUED'
+
+
+def test_creation_queues_even_when_followups_are_disabled(client):
+    pause(client)
+    app = application(client, max_followup_suggestions=0)
+    assert client.get(f"/api/applications/{app['id']}/work").json()['followups'] == []
+    assert client.get(f"/api/applications/{app['id']}/recipients").json()['job']['state'] == 'QUEUED'
 
 
 def test_pause_persists_and_prioritization_revokes_old_leases_without_accepting_late_results(client):
@@ -148,7 +158,7 @@ def test_stale_job_results_are_discarded_and_selection_is_scoped_revision_checke
     assert client.get(f"/api/applications/{app['id']}/recipients").json()['candidates'] == []
     client.post(f"/api/applications/{app['id']}/recipients/fetch")
     claimed=discovery.claim(client.app.state.engine)
-    discovery.complete(client.app.state.engine,claimed,{'candidates':[{'email':'hr@example.com','name':'HR','source_url':'https://example.com/careers'}],'outcome':'COMPLETED'})
+    discovery.complete(client.app.state.engine,claimed,{'candidates':[{'email':'hr@example.com','name':'HR','source_url':'https://example.com/careers','company_match':'confirmed','contact_priority':{'outreach_eligible':True}}],'outcome':'COMPLETED'})
     candidate=client.get(f"/api/applications/{app['id']}/recipients").json()['candidates'][0]
     other=application(client)
     other_item=followup(client,other)
@@ -178,6 +188,54 @@ class GateResearch:
             return {'candidates':[],'warnings':[],'outcome':'NO_RESULTS'}
         finally:
             self.active-=1
+
+
+def test_application_mail_search_through_worker_and_selection_routes(tmp_path):
+    from datetime import datetime, timezone
+    from app.recipient_mail import ApplicationMailResearch
+    from app.recipient_research import PublicRecipientResearch
+
+    class Mail:
+        def can_read_messages(self):
+            return True
+
+        def application_message_metadata(self, message_id):
+            return {'id': message_id, 'internal_date': str(int(datetime.now(timezone.utc).timestamp()*1000))}
+
+        def application_message(self, message_id):
+            return {**self.application_message_metadata(message_id), 'headers': [
+                {'name': 'From', 'value': 'Hiring <jobs@example.com>'},
+                {'name': 'Reply-To', 'value': 'Hiring <jobs@example.com>'},
+                {'name': 'Subject', 'value': 'Example Engineer application received'}],
+                'content': '<p>Thank you for your Engineer application at Example.</p>'}
+
+    class NoPublicRequests:
+        async def close(self, **kwargs):
+            pass
+
+        def __getattr__(self, name):
+            raise AssertionError('A verified linked reply should avoid public research')
+
+    research = PublicRecipientResearch.__new__(PublicRecipientResearch)
+    research.web = NoPublicRequests()
+    research.mail_research = ApplicationMailResearch(Mail())
+    with TestClient(create_app(Settings(app_data_dir=tmp_path, _env_file=None), recipient_researcher=research)) as client:
+        app = application(client, email_reference='[Gmail: abc123]')
+        until = time.monotonic()+4
+        while time.monotonic() < until:
+            state = client.get(f"/api/applications/{app['id']}/recipients").json()
+            if state['job']['state'] == 'COMPLETED':
+                break
+            time.sleep(.02)
+        candidate = state['candidates'][0]
+        item = followup(client, app)
+        assert not item['recipient_email']  # Research only prepares a suggestion.
+        assert candidate['source_url'].endswith('#all/abc123') and candidate['company_match'] == 'confirmed'
+        selected = client.post(f"/api/applications/{app['id']}/followups/{item['id']}/recipient", json={
+            'candidate_id': candidate['id'], 'expected_revision': item['revision']})
+        assert selected.status_code == 200, selected.text
+        assert selected.json()['recipient_email'] == 'jobs@example.com'
+        assert selected.json()['status'] == 'PREPARED' and not selected.json()['sent_at']
 
 
 def test_live_pause_interrupts_research_without_killing_workers_and_resume_retries(tmp_path):
@@ -293,6 +351,46 @@ def test_saved_candidates_are_presented_in_toolbox_priority_order(client):
     discovery.complete(client.app.state.engine,claimed,{'candidates':candidates,'outcome':'COMPLETED'})
     saved=client.get(f"/api/applications/{app['id']}/recipients").json()['candidates']
     assert [c['contact_priority']['score'] for c in saved] == [400,300,120]
+
+
+def test_mail_link_changes_invalidate_leases_and_legacy_queued_context_is_upgraded(client):
+    pause(client)
+    app = application(client)
+    engine = client.app.state.engine
+    with Session(engine) as session:
+        job = session.scalar(select(RecipientDiscovery).where(RecipientDiscovery.application_id == app['id']))
+        job.context = {k: v for k, v in job.context.items() if k != 'mail_evidence_version'}
+        session.commit()
+    claimed = discovery.claim(engine)
+    assert claimed and 'mail_evidence_version' in claimed['context']
+    client.patch(f"/api/applications/{app['id']}", json={'email_reference': '[Gmail: abc123]'})
+    assert not discovery.owns_lease(engine, claimed)
+    discovery.complete(engine, claimed, {'outcome': 'COMPLETED', 'candidates': [{'email': 'old@example.com'}]})
+    state = client.get(f"/api/applications/{app['id']}/recipients").json()
+    assert state['job']['state'] == 'CANCELLED' and state['candidates'] == []
+
+
+def test_unverified_employer_or_mailbox_purpose_cannot_replace_manual_selection(client):
+    pause(client)
+    app = application(client)
+    item = followup(client, app)
+    url = f"/api/applications/{app['id']}/followups/{item['id']}"
+    manual = client.patch(url, json={'recipient_email': 'manual@example.com', 'expected_revision': item['revision']}).json()
+    claimed = discovery.claim(client.app.state.engine)
+    diagnostics = {'mailbox': [{'outcome': 'mailbox_unavailable'}], 'stages': {'contact_purpose': {'verified': 0, 'unverified': 4}}}
+    discovery.complete(client.app.state.engine, claimed, {'outcome': 'COMPLETED', 'diagnostics': diagnostics, 'candidates': [
+        {'email': 'jobs@lookalike.test', 'company_match': 'unknown', 'source_url': 'https://lookalike.test'},
+        {'email': 'contact@example.com', 'company_match': 'confirmed', 'contact_priority': {'outreach_eligible': False}, 'source_url': 'https://example.com'},
+        {'email': 'missing-purpose@example.com', 'company_match': 'confirmed', 'source_url': 'https://example.com'},
+        {'email': 'missing-employer@example.com', 'contact_priority': {'outreach_eligible': True}, 'source_url': 'https://example.com'},
+    ]})
+    state = client.get(f"/api/applications/{app['id']}/recipients").json()
+    assert state['job']['page_counts']['research'] == diagnostics
+    assert state['followups'][0]['recipient_email'] == 'manual@example.com'
+    for candidate in state['candidates']:
+        response = client.post(url+'/recipient', json={'candidate_id': candidate['id'], 'expected_revision': manual['revision']})
+        assert response.status_code == 422
+    assert followup(client, app)['recipient_email'] == 'manual@example.com'
 
 
 def test_conflicting_region_or_stale_evidence_cannot_be_selected_and_location_edits_invalidate(client):

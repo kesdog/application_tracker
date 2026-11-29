@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 from enum import Enum
 from uuid import uuid4
 
-from sqlalchemy import Boolean, CheckConstraint, Enum as SqlEnum, ForeignKey, JSON, String, Text, UniqueConstraint, case, func, select
+from sqlalchemy import Boolean, CheckConstraint, Enum as SqlEnum, ForeignKey, JSON, LargeBinary, String, Text, UniqueConstraint, case, func, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column
 
 
@@ -269,6 +269,28 @@ class RecipientQueueControl(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 
+class RecipientInvestigation(Base):
+    __tablename__ = 'recipient_investigations'
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    application_id: Mapped[str] = mapped_column(ForeignKey('applications.id'), unique=True)
+    context: Mapped[dict] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(32), default='WAITING_AGENT', index=True)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    observations: Mapped[list] = mapped_column(JSON, default=list)
+    history: Mapped[list] = mapped_column(JSON, default=list)
+    attempts: Mapped[int] = mapped_column(default=0)
+    available_at: Mapped[datetime] = mapped_column(default=utc_now, index=True)
+    lease_id: Mapped[str | None] = mapped_column(String(36))
+    lease_owner: Mapped[str | None] = mapped_column(String(80))
+    lease_until: Mapped[datetime | None]
+    claimed_at: Mapped[datetime | None]
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(default=utc_now)
+    completed_at: Mapped[datetime | None]
+
+
 class RecipientPageReport(Base):
     __tablename__ = "recipient_page_reports"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -393,6 +415,23 @@ class ApplicationDocument(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utc_now, onupdate=utc_now)
 
 
+class LibraryDocument(Base):
+    __tablename__ = "library_documents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    type: Mapped[DocumentType] = mapped_column(
+        SqlEnum(DocumentType, native_enum=False, create_constraint=True, name="library_document_type")
+    )
+    filename: Mapped[str] = mapped_column(String(500))
+    size_bytes: Mapped[int]
+    status: Mapped[str] = mapped_column(String(20))
+    truncated: Mapped[bool]
+    sha256: Mapped[str] = mapped_column(String(64))
+    content: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    extracted_text: Mapped[str] = mapped_column(Text, deferred=True)
+    created_at: Mapped[datetime] = mapped_column(default=utc_now)
+
+
 class TimelineEvent(Base):
     __tablename__ = "timeline_events"
 
@@ -451,6 +490,8 @@ class ExternalConnection(Base):
     generation: Mapped[int] = mapped_column(default=0)
     updated_at: Mapped[datetime] = mapped_column(default=utc_now)
     verified_at: Mapped[datetime | None]
+    last_used_at: Mapped[datetime | None]
+    requested_capabilities: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class MailDraftOperation(Base):
@@ -493,18 +534,30 @@ class MailImportReceipt(Base):
     account: Mapped[str] = mapped_column(String(64), primary_key=True)
     message_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     thread_id: Mapped[str] = mapped_column(String(64), index=True)
+    sender: Mapped[str | None] = mapped_column(String(254))
     application_id: Mapped[str | None] = mapped_column(ForeignKey('applications.id'), index=True)
     state: Mapped[str] = mapped_column(String(20))
     subject: Mapped[str] = mapped_column(String(500))
     reason: Mapped[str] = mapped_column(String(500))
     message_at: Mapped[datetime | None]
     lifecycle_applied: Mapped[bool] = mapped_column(Boolean, default=False)
+    scanner_version: Mapped[int] = mapped_column(default=0, server_default='0')
+
+
+class MailSenderFilter(Base):
+    __tablename__ = 'mail_sender_filters'
+    account: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sender: Mapped[str] = mapped_column(String(254), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))
+    backfill_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 
 class MailSyncBoundary(Base):
     __tablename__ = 'mail_sync_boundaries'
     account: Mapped[str] = mapped_column(String(64), primary_key=True)
     checked_through: Mapped[int]
+    query_version: Mapped[int] = mapped_column(default=0, server_default='0')
     updated_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 

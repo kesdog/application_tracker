@@ -7,8 +7,10 @@ import AddApplication from '../../src/AddApplication.vue'
 import { createApplication, listApplications, validateContact, type Application } from '../../src/api'
 import { applicationPayload, blankApplicationDraft, blankWizardOptions, wizardErrors } from '../../src/applicationWizard'
 import { historyValues } from '../../src/settings/applicationAddressBook'
+import { decideMailReview, getMailReviewPosting, getMailReviewPreview } from '../../src/workspaceApi'
 
 vi.mock('../../src/api', async importOriginal => ({ ...await importOriginal<typeof import('../../src/api')>(), createApplication: vi.fn(), listApplications: vi.fn(), validateContact: vi.fn() }))
+vi.mock('../../src/workspaceApi', async original => ({ ...await original<typeof import('../../src/workspaceApi')>(), decideMailReview: vi.fn(), getMailReviewPosting: vi.fn(), getMailReviewPreview: vi.fn() }))
 enableAutoUnmount(afterEach)
 const global = { plugins: [[PrimeVue, { unstyled: true }] as [typeof PrimeVue, { unstyled: boolean }]] }
 beforeEach(() => {
@@ -117,4 +119,27 @@ it('saves optional notes and reminder values selected directly without redundant
   await flushPromises()
   await advance(wrapper); await advance(wrapper)
   expect(createApplication).toHaveBeenCalledWith(expect.objectContaining({ description: 'A reusable role note', followup_delay_days: 0 }))
+})
+
+it('prefills the posting and email date and resolves the email on save', async () => {
+  const url = 'https://mail.google.com/mail/#all/abc1'
+  const jobUrl = 'https://example.com/jobs/it-apprentice'
+  vi.mocked(getMailReviewPreview).mockResolvedValue({ email: { message_id: 'abc1', subject: 'Confirmation', url, reason: 'Review', application_id: null, message_at: null, sender: null },
+    fields: { company: 'Example', job_url: jobUrl, email_reference: url }, received_on: '2026-11-03', warning: null })
+  vi.mocked(getMailReviewPosting).mockResolvedValue({ company: 'Example', job_title: 'IT Apprentice', location: 'Paris' })
+  vi.mocked(decideMailReview).mockResolvedValue({ application: { id: 'saved', company: 'Example', job_title: 'IT Apprentice', duplicate_warnings: [] } as unknown as Application })
+  const wrapper = mount(AddApplication, { global, props: { mailReviewId: 'abc1' } })
+  await flushPromises()
+  expect(wrapper.get(`a[href="${url}"]`).text()).toBe('Confirmation')
+  expect(wrapper.text()).not.toContain('Still needed: Date applied')
+  expect(getMailReviewPosting).toHaveBeenCalledWith('abc1', jobUrl)
+  expect(wrapper.text()).not.toContain('Still needed')
+  await advance(wrapper); await advance(wrapper); await advance(wrapper)
+  expect(decideMailReview).not.toHaveBeenCalled()
+  await advance(wrapper)
+  expect(createApplication).not.toHaveBeenCalled()
+  expect(decideMailReview).toHaveBeenCalledWith('abc1', { action: 'create', application: expect.objectContaining({
+    company: 'Example', job_title: 'IT Apprentice', location: 'Paris', date_applied: '2026-11-03', email_reference: url,
+  }) })
+  expect(wrapper.get('a[href="#/settings?tab=data&review=mail"]').text()).toContain('Back to email review')
 })

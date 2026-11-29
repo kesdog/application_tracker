@@ -4,7 +4,7 @@ import { t, messageText, errorText, intlLocale } from '../../i18n'
 import { onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import { getRecipientPage, getRecipientPages, type RecipientPageDetail, type RecipientPageList } from '../../api'
-const props = defineProps<{ applicationId?: string; revision?: string }>()
+const props = defineProps<{ applicationId: string; revision?: string }>()
 const opened = ref(false)
 const pages = ref<RecipientPageList | null>(null)
 const detail = ref<RecipientPageDetail | null>(null)
@@ -12,6 +12,7 @@ const loading = ref(false)
 const error = ref('')
 let requestVersion = 0
 async function load(page = 1) {
+  if (!props.applicationId) return
   const version = ++requestVersion
   loading.value = true; error.value = ''; detail.value = null
   try { const value = await getRecipientPages(props.applicationId, page); if (version === requestVersion) pages.value = value }
@@ -19,6 +20,7 @@ async function load(page = 1) {
   finally { if (version === requestVersion) loading.value = false }
 }
 async function show(id: string) {
+  if (!props.applicationId) return
   const version = ++requestVersion
   loading.value = true; error.value = ''
   try { const value = await getRecipientPage(id, props.applicationId); if (version === requestVersion) detail.value = value }
@@ -33,10 +35,11 @@ onUnmounted(() => { requestVersion++ })
 </script>
 
 <template>
-  <details class="page-reports" @toggle="toggle"><summary>{{ t("Saved recipient page reports") }}</summary>
-    <p>{{ t("Extracted findings are reused across applications until you request a refresh. A saved report does not confirm employer identity or vacancy responsibility.") }}</p>
+  <details v-if="applicationId" class="page-reports" @toggle="toggle"><summary>{{ t("Saved recipient research") }}</summary>
+    <p>{{ t("Only pages used for this application are shown, including reused reports. A report does not confirm employer identity or vacancy responsibility.") }}</p>
     <p v-if="loading" role="status">{{ t("Loading saved reports…") }}</p><p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p>
-    <template v-if="pages"><p>{{ pages.total }} {{ t("saved page report") }}{{ pages.total === 1 ? '' : 's' }}{{ t(". Reports older than seven days are marked for review.") }}</p>
+    <p v-if="pages?.total === 0">{{ t("No saved research pages for this application.") }}</p>
+    <template v-else-if="pages"><p>{{ pages.total }} {{ t("saved page report") }}{{ pages.total === 1 ? '' : 's' }}{{ t(". Reports older than seven days are marked for review.") }}</p>
       <article v-for="page in pages.items" :key="page.id"><strong>{{ page.title || page.url }}</strong><p><a v-if="safeLink(page.resolved_url || page.url)" :href="safeLink(page.resolved_url || page.url)" target="_blank" rel="noopener noreferrer">{{ page.resolved_url || page.url }}</a></p><p>{{ page.outcome }} · {{ page.candidate_count }} {{ t("contact records ·") }} {{ date(page.fetched_at) }}<span v-if="page.stale"> {{ t("· Older evidence — review needed") }}</span></p><Button type="button" severity="secondary" :disabled="loading" @click="show(page.id)">{{ t("Read report") }}</Button></article>
       <div v-if="pages.total > pages.page_size" class="actions"><Button type="button" severity="secondary" :disabled="loading || pages.page === 1" @click="load(pages.page - 1)">{{ t("Previous reports") }}</Button><span>{{ t("Page") }} {{ pages.page }} {{ t("of") }} {{ Math.ceil(pages.total / pages.page_size) }}</span><Button type="button" severity="secondary" :disabled="loading || pages.page * pages.page_size >= pages.total" @click="load(pages.page + 1)">{{ t("Next reports") }}</Button></div>
     </template>

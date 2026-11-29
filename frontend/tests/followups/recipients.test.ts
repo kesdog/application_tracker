@@ -11,7 +11,7 @@ vi.mock('../../src/api',async original => ({...await original<typeof import('../
 enableAutoUnmount(afterEach)
 const global = { plugins: [[PrimeVue, { unstyled: true }] as [typeof PrimeVue, { unstyled: boolean }]] }
 const followup:api.RecipientFollowUp={id:'followup-1',sequence_number:1,revision:2,recipient_email:null,recipient_name:null}
-const candidate:api.RecipientCandidate={id:'candidate-1',name:null,email:'jobs@example.com',kind:'recruiter_hr',role:null,source_url:'https://example.com/careers',evidence:'Public recruitment contact',company_match:'domain_name',vacancy_match:'unconfirmed',email_status:'published',stale:false,context_current:true}
+const candidate:api.RecipientCandidate={id:'candidate-1',name:null,email:'jobs@example.com',kind:'recruiter_hr',role:null,source_url:'https://example.com/careers',evidence:'Public recruitment contact',company_match:'confirmed',contact_priority:{category:'recruitment_mailbox',score:300,recommended_action:'review',outreach_eligible:true},vacancy_match:'unconfirmed',email_status:'published',stale:false,context_current:true}
 const state:api.RecipientState={application_revision:4,job:null,candidates:[candidate],missing_followups:1,followups:[followup]}
 function button(w:ReturnType<typeof mount>,label:string){return w.findAll('button').find(b=>b.text()===label)!}
 beforeEach(()=>{
@@ -73,7 +73,8 @@ it('edits the effective page limit directly, validates it and explicitly request
 it('loads scoped page reports on demand with source age, failures, safe rendering and pagination',async()=>{
  const page:api.RecipientPageSummary={id:'report-1',url:'https://example.com/contact',resolved_url:null,title:'Example <script>notice</script>',outcome:'blocked',fetched_at:'2026-10-01T10:00:00Z',stale:true,candidate_count:1}
  vi.mocked(api.getRecipientPages).mockResolvedValue({items:[page],total:11,page:1,page_size:10})
- vi.mocked(api.getRecipientPage).mockResolvedValue({...page,report:{summary:'<img src=x onerror=alert(1)>',error:'Forbidden',candidates:[{email:'jobs@example.com',exclusion_reason:'privacy'}],contact_links:[]}})
+ const report:api.RecipientPageDetail={...page,report:{summary:'<img src=x onerror=alert(1)>',error:'Forbidden',candidates:[{email:'jobs@example.com',exclusion_reason:'privacy'}],contact_links:[]}}
+ vi.mocked(api.getRecipientPage).mockResolvedValue(report)
  const wrapper=mount(RecipientPageReports,{props:{applicationId:'app-1'},global})
  expect(api.getRecipientPages).not.toHaveBeenCalled()
  const details=wrapper.get('details')
@@ -93,8 +94,73 @@ it('loads scoped page reports on demand with source age, failures, safe renderin
  await button(wrapper,'Next reports').trigger('click')
  await flushPromises()
  expect(api.getRecipientPages).toHaveBeenLastCalledWith('app-1',2)
+
+ let resolvePrevious!: (value: api.RecipientPageDetail) => void
+ vi.mocked(api.getRecipientPage).mockReturnValueOnce(new Promise(resolve=>{resolvePrevious=resolve}))
+ await button(wrapper,'Read report').trigger('click')
+ vi.mocked(api.getRecipientPages).mockResolvedValueOnce({items:[],total:0,page:1,page_size:10})
+ await wrapper.setProps({applicationId:'app-2'})
+ resolvePrevious(report)
+ await flushPromises()
+ expect(api.getRecipientPages).toHaveBeenLastCalledWith('app-2',1)
+ expect(wrapper.text()).toContain('No saved research pages for this application.')
+ expect(wrapper.text()).not.toContain('jobs@example.com')
+ expect(wrapper.find('article').exists()).toBe(false)
 })
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks()})
+
+it('keeps polling after a lead-only crawler completion while an agent investigates',async()=>{
+ vi.useFakeTimers()
+ const investigation={id:'investigation-1',application_id:'app-1',state:'WAITING_AGENT',attempts:0,error:null,result:null}
+ vi.mocked(api.getRecipientState).mockResolvedValue({...state,job:{id:'job-1',state:'COMPLETED',attempts:1,error:null,warnings:[]},investigation})
+ const wrapper=mount(RecipientPicker,{props:{applicationId:'app-1'},global})
+ await flushPromises()
+ expect(wrapper.text()).toContain('Waiting for an agent')
+ expect(button(wrapper,'Pause search').exists()).toBe(true)
+ expect(button(wrapper,'Run next').exists()).toBe(true)
+ vi.mocked(api.getRecipientState).mockResolvedValue({...state,investigation:{...investigation,state:'VERIFIED',attempts:1,result:{outcome:'verified',summary:'The employer explicitly publishes this application address.'}}})
+ await vi.advanceTimersByTimeAsync(2000)
+ await flushPromises()
+ expect(wrapper.text()).toContain('An agent found a source-backed recipient')
+ expect(api.chooseRecipient).not.toHaveBeenCalled()
+})
+
+it('shows a verified portal route without choosing an email recipient',async()=>{
+ const investigation={id:'investigation-1',application_id:'app-1',state:'PORTAL_ONLY',attempts:1,error:null,
+  result:{outcome:'portal_only',summary:'The employer publishes this application portal.',portal_url:'https://careers.employer.com/apply'}}
+ vi.mocked(api.getRecipientState).mockResolvedValue({...state,investigation,candidates:[]})
+ const wrapper=mount(RecipientPicker,{props:{applicationId:'app-1'},global})
+ await flushPromises()
+ expect(wrapper.findAll('a').find(a=>a.text()==='Open application portal')?.attributes('href')).toBe(investigation.result.portal_url)
+ expect(api.chooseRecipient).not.toHaveBeenCalled()
+ vi.mocked(api.getRecipientState).mockResolvedValue({...state,investigation:{...investigation,result:{...investigation.result,portal_url:'javascript:alert(1)'}}})
+ await wrapper.setProps({applicationId:'app-2'})
+ await flushPromises()
+ expect(wrapper.findAll('a').some(a=>a.text()==='Open application portal')).toBe(false)
+})
+
+it('shows a single global mailbox connection issue while keeping public agent investigations available',async()=>{
+ vi.mocked(api.getRecipientQueue).mockResolvedValue({queued:0,running:0,failed:0,missing_followups:100,concurrency_limit:5,available:true,
+  investigations:{counts:{WAITING_AGENT:100},concurrency_limit:2,executor:{mode:'external_agent',configured:true,state:'waiting_for_agent'},mailbox:{available:false,message:'Reconnect Google',settings_url:'#/settings?tab=connections'}}})
+ const wrapper=mount(FollowUps,{global})
+ await flushPromises()
+ await wrapper.findAll('[role=tab]').find(tab=>tab.text().includes('Recipients'))!.trigger('click')
+ await flushPromises()
+ expect(wrapper.text()).toContain('Public investigation remains available')
+ expect(wrapper.findAll('a').filter(a=>a.text()==='Review connections')).toHaveLength(1)
+ expect(wrapper.text()).toContain('100 waiting')
+})
+
+it('shows the actual connected Codex agent even when the fallback queue is empty',async()=>{
+ vi.mocked(api.getRecipientQueue).mockResolvedValue({queued:0,running:0,failed:0,missing_followups:0,concurrency_limit:5,available:true,
+  investigations:{counts:{},concurrency_limit:2,executor:{mode:'codex',configured:true,connected:true,name:'Codex · ChatGPT',state:'ready'},mailbox:{available:false,message:null,settings_url:'#/settings?tab=connections'}}})
+ const wrapper=mount(FollowUps,{global})
+ await flushPromises()
+ await wrapper.findAll('[role=tab]').find(tab=>tab.text().includes('Recipients'))!.trigger('click')
+ await flushPromises()
+ expect(wrapper.text()).toContain('Codex · ChatGPT')
+ expect(wrapper.text()).toContain('Connected · investigates only unresolved crawler results.')
+})
 
 it('shows missing-recipient state, sources and a queued spinner without selecting automatically',async()=>{
  const wrapper=mount(RecipientPicker,{props:{applicationId:'app-1'},global})
@@ -163,14 +229,14 @@ it('queues all missing jobs once and displays the five-at-a-time progress',async
  expect(api.fetchMissingRecipients).toHaveBeenCalledTimes(1)
  expect(wrapper.text()).toContain('5 finding recipients · 3 queued · maximum 5 running')
  expect(wrapper.text()).toContain('8 recipient searches queued')
- await wrapper.get('.recipient-status select').setValue('missing')
+ await wrapper.get('.queue-filters').findAll('label').find(label=>label.text().startsWith('Recipient'))!.get('select').setValue('missing')
  await flushPromises()
  expect(api.getFollowUps).toHaveBeenLastCalledWith(expect.stringContaining('recipient=missing'))
 })
 
 it('shows ranked categories, vacancy evidence and profile leads without implying verified delivery',async()=>{
  vi.mocked(api.getRecipientState).mockResolvedValue({...state,candidates:[
-  {...candidate,kind:'general_contact',contact_priority:{category:'general_company_mailbox',score:120,recommended_action:'verify_recruitment_purpose',outreach_eligible:false}},
+  {...candidate,company_match:'unknown',kind:'general_contact',contact_priority:{category:'general_company_mailbox',score:120,recommended_action:'verify_recruitment_purpose',outreach_eligible:false}},
   {...candidate,id:'named',name:'Jane Recruiter',email:null,vacancy_match:'published_for_vacancy',profile_urls:[{url:'https://example.com/profile/jane',label:'Jane profile'}],contact_priority:{category:'named_recruiter',score:400,recommended_action:'find_contact_method',outreach_eligible:false}},
  ]})
  const wrapper=mount(RecipientPicker,{props:{applicationId:'app-1'},global})
@@ -192,7 +258,19 @@ it('shows source context and blocks choosing stale or region-conflicting leads',
  const wrapper=mount(RecipientPicker,{props:{applicationId:'app-1'},global})
  await flushPromises()
  expect(wrapper.text()).toContain('Source context: USA')
- expect(wrapper.text()).toContain('verify the region and team')
+ expect(wrapper.text()).toContain('Verify the hiring employer, recruitment purpose and team')
+ for (const action of wrapper.findAll('button').filter(b=>b.text()==='Use this recipient')) expect(action.attributes('disabled')).toBeDefined()
+ expect(api.chooseRecipient).not.toHaveBeenCalled()
+})
+
+it('requires manual verification of employer identity or recruiting purpose on older candidates too',async()=>{
+ vi.mocked(api.getRecipientState).mockResolvedValue({...state,candidates:[
+  {...candidate,company_match:'unknown'},
+  {...candidate,id:'general',contact_priority:{category:'general_company_mailbox',score:120,recommended_action:'verify_recruitment_purpose',outreach_eligible:false}},
+  {...candidate,id:'missing-purpose',contact_priority:undefined},
+ ]})
+ const wrapper=mount(RecipientPicker,{props:{applicationId:'app-1'},global})
+ await flushPromises()
  for (const action of wrapper.findAll('button').filter(b=>b.text()==='Use this recipient')) expect(action.attributes('disabled')).toBeDefined()
  expect(api.chooseRecipient).not.toHaveBeenCalled()
 })

@@ -1,6 +1,9 @@
 import asyncio
 import json
+from io import BytesIO
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
+from zipfile import ZipFile
 
 import pytest
 from sqlalchemy import select
@@ -10,6 +13,7 @@ from app.models import GeneralSettings, TimelineEvent
 from app.config import Settings
 from app.mcp_server import create_mcp_server
 from tests.support import activate_agent as activate, prepare_followup as prepare, save_settings as settings
+from tests.support import sample_pdf
 
 
 def request(client, url):
@@ -35,6 +39,76 @@ def test_shared_request_includes_preferences_registry_notes_and_mailbox(client):
     assert req['notes'][0]['content'] == 'Evidence' and req['template_revision']
     assert any(v['key'] == 'requirements' for v in req['variable_registry'])
     assert 'Never send email' in req['instructions'] and 'token' not in req
+
+
+def test_tailoring_evidence_is_scoped_and_changes_invalidate_results(client):
+    app, item, url = prepare(client)
+    other, _, _ = prepare(client)
+    client.patch(f"/api/applications/{app['id']}", json={
+        'description': 'Build data pipelines', 'requirements': 'Python and teamwork'})
+    cv = client.post(f"/api/applications/{app['id']}/documents", data={'document_type': 'CV'},
+                     files={'file': ('resume.txt', b'Built Python services', 'text/plain')}).json()
+    client.post(f"/api/applications/{other['id']}/documents", data={'document_type': 'CV'},
+                files={'file': ('private.txt', b'Other applicant only', 'text/plain')})
+    client.post(f"/api/applications/{app['id']}/documents", data={
+        'document_type': 'COVER_LETTER', 'filename': 'linked letter',
+        'external_reference': 'https://example.com/letter'})
+    req = request(client, url)
+    evidence = req['tailoring_evidence']
+    assert evidence['posting']['requirements'] == 'Python and teamwork'
+    assert any(d['text'] == 'Built Python services' and d['status'] == 'available' for d in evidence['documents'])
+    assert any(d['status'] == 'reference' for d in evidence['documents'])
+    assert 'Other applicant only' not in json.dumps(req)
+    assert 'Do not invent experience' in req['instructions']
+    token = activate(client)
+    agent = client.post('/api/agent/tools/get_followup_request', headers={'Authorization': f'Bearer {token}'},
+                        json={'application_id': app['id'], 'followup_id': item['id']})
+    assert agent.status_code == 200 and agent.json()['tailoring_evidence'] == evidence
+    Path(cv['storage_path']).write_text('Changed experience', encoding='utf-8')
+    assert client.post(url + '/ai-results', json=result(req)).status_code == 409
+    assert client.get(url + '/ai-results').json() == []
+
+
+def test_uploaded_pdf_docx_and_missing_text_are_reported(client):
+    app, _, url = prepare(client)
+    docx = BytesIO()
+    with ZipFile(docx, 'w') as archive:
+        archive.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>I enjoy teamwork</w:t></w:r></w:p></w:body></w:document>')
+    for name, content, kind in [('resume.pdf', sample_pdf(b'Built data pipelines'), 'CV'), ('letter.docx', docx.getvalue(), 'COVER_LETTER'),
+                                ('scanned.pdf', sample_pdf(), 'CV'), ('broken.pdf', b'not a pdf', 'CV')]:
+        response = client.post(f"/api/applications/{app['id']}/documents", data={'document_type': kind},
+                               files={'file': (name, content, 'application/octet-stream')})
+        assert response.status_code == 201
+    found = {entry['filename']: entry for entry in request(client, url)['tailoring_evidence']['documents']}
+    assert 'Built data pipelines' in found['resume.pdf']['text']
+    assert 'I enjoy teamwork' in found['letter.docx']['text']
+    assert found['scanned.pdf']['status'] == 'no_text'
+    assert found['broken.pdf']['status'] == 'unreadable'
+
+
+def test_document_limit_keeps_latest_cv_and_cover_letter(client):
+    app, _, url = prepare(client)
+    for name, kind in [('cv.txt', 'CV'), *[(f'letter-{i}.txt', 'COVER_LETTER') for i in range(6)]]:
+        response = client.post(f"/api/applications/{app['id']}/documents", data={'document_type': kind},
+                               files={'file': (name, b'evidence', 'text/plain')})
+        assert response.status_code == 201
+    evidence = request(client, url)['tailoring_evidence']
+    assert evidence['documents_total'] == 7 and len(evidence['documents']) == 6
+    assert {document['type'] for document in evidence['documents']} == {'CV', 'COVER_LETTER'}
+
+
+def test_mailbox_draft_task_does_not_store_document_text(client):
+    settings(client, signature='Alex')
+    app, item, url = prepare(client)
+    client.post(f"/api/applications/{app['id']}/documents", data={'document_type': 'CV'},
+                files={'file': ('cv.txt', b'Private resume details', 'text/plain')})
+    activate(client)
+    response = client.post(url + '/draft-task', json={'expected_revision': item['revision']})
+    assert response.status_code == 200, response.text
+    assert 'Private resume details' not in response.json()['description']
+    req = request(client, url)
+    assert req['allowed_action'] == 'write_mailbox_draft'
+    assert req['tailoring_evidence']['documents'][0]['sha256']
 
 
 def test_manual_revision_preserves_approval_boundary_audit_and_replays(client):

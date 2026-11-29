@@ -3,9 +3,10 @@
 **Settings → Connections → Mail scan & updates → Earliest application date**
 defaults to **2026-01-01** and cannot be set earlier. This absolute boundary also
 applies to legacy Gmail accounts which already have a checkpoint. A recent
-delivery containing an older application date is ignored during reconciliation;
-it cannot create a pre-boundary application or update a matching older record.
-The message receipt is saved as ignored, preventing repeated work.
+delivery containing an older submission date cannot create a pre-boundary
+application. Newer explicit outcomes can still update an older application
+already tracked, preserving its original submission date. The mail-reading
+boundary remains in place; this does not search older messages.
 
 The first Gmail sync for an account prompts **How many months back should we
 check?**, defaulting to **3** and allowing whole numbers from **1–120**. Cancel
@@ -44,6 +45,59 @@ message uses the allowance exactly and no unread messages remain, Gmail complete
 normally and advances its checkpoint.
 
 ## Function-by-function flow
+
+### Sent follow-ups
+
+Before incoming messages, Gmail sync checks sent follow-up subjects in a recent
+window of at most three calendar months, within the saved scan scope. A send
+requires Gmail's `SENT` label, the connected sender, an actual timestamp,
+follow-up intent outside quoted history, and a unique application match.
+Drafts and ordinary replies cannot mark a follow-up sent. Legacy messages
+automatically ignored as “Sent from the connected mailbox” are reconsidered;
+explicitly dismissed review entries remain dismissed during automatic sync.
+
+Confirmed sends preserve the original message, recipient, timestamp and Gmail
+source link. Exact matching prepared messages become sent; otherwise a separate
+historical entry preserves newer drafts. History imports do not create extra
+reminders or change application outcomes. Per-account message receipts make
+repeated scans idempotent. Unmatched sends enter review for application linking;
+already handled sends and unresolved review entries do not consume the next
+scan allowance. The feature requires the tracker's optional Gmail read access.
+
+The same run also searches both received and sent mail for follow-up wording,
+tracked company names and position titles, independently of application keywords.
+`mailbox_search.related_queries()` quotes names as literal phrases and divides
+them into bounded OR queries; `GoogleMailProvider.related_messages()` applies
+the date window and saved sender exclusions. `GmailScan.scan_related()` shares
+the existing allowance, pagination checks and per-account receipts, so a message
+matching several names is processed only once. A retrieval-version change checks
+the saved scan scope again; legacy accounts without a saved scope retain the
+three-month default. Subsequent runs resume from their completed checkpoint.
+
+A confirmed follow-up can be recognized from its current body even when the
+subject lacks “follow-up”, “suivi” or “relance”. To, Cc and Bcc recipients are
+considered. Ordinary sent correspondence is linked to the application's timeline
+with its actual send timestamp and Gmail source, without marking another
+follow-up sent or applying an outcome from the applicant's own words. Recent
+sent mail can relate to an older tracked application; the boundary restricts
+which email dates are read. Ambiguous associations stay in review. Company or
+title mentions alone cannot create an application or authorize a status change.
+
+### Incoming application updates
+
+The same Sync action creates applications from explicit submission confirmations
+and updates existing applications from matched replies, rejections and interview
+invitations. French replies such as “Le poste a été pourvu” and “le recrutement
+pour ce poste est désormais clôturé” close a uniquely matched application as
+unsuccessful. A hiring contact saved on the application or a follow-up can link
+a reply from the same employer domain when the exact vacancy title is present;
+shared personal email domains alone cannot establish that link. Conflicting
+employers and ambiguous vacancies stay in review.
+
+Classifier changes increment `MAIL_CLASSIFIER_VERSION`. The next sync rechecks
+recent unresolved receipts once using the new version, within the saved scope
+and email allowance. Existing receipts do not permanently hide a missed update.
+Applied outcomes and explicit dismissals remain protected from automatic replay.
 
 1. **`ApplicationSyncControl.sync()`**
    Refreshes status before starting. If `initial_scan_required` is true, opens
@@ -105,6 +159,11 @@ normally and advances its checkpoint.
    enforce the saved allowance. Repeated pagination tokens are rejected. This
    avoids repeating saved writes or silently jumping over capped work.
 
+   **Settings → Data & recovery → Review imported emails** lets you ignore an
+   exact sender from a review item or enter an address under **Manage sender
+   filters**. Ignored senders are excluded from standard and publicity searches.
+   Removing a rule makes saved pending reviews from that address visible again.
+
 9. **`GmailScan.process()` → `GoogleMailProvider.application_message()`**
    Downloads a bounded MIME body and headers. Attachments are not downloaded.
    After another account check it calls `read_evidence()` once, passes the named
@@ -113,16 +172,17 @@ normally and advances its checkpoint.
    application created and updated in the same job is counted only as created.
 
 10. **`read_evidence()` → `scan_email()`**
-    Parses HTML locally, removes quoted-history elements from current evidence,
-    dispatches to a provider scanner, extracts a role/employer and direct posting
-    URL when supported, and reads the
+    Parses HTML locally, separates quoted history, identifies known job alerts
+    and newsletters, and dispatches to a provider scanner. It extracts a role,
+    employer and direct posting URL when supported and reads the
     original message date. Missing dates or ambiguous details go to review rather
     than being invented. There is no model/API inference call in this path.
 
 11. **`match_application()`**
     Tries an exact saved email reference, prior receipts in the Gmail thread,
-    canonical posting URL, normalized company/title, and finally company/title
-    text in the message. Multiple matches require review. Deleted records remain
+    canonical posting URL, and normalized company/title. The final pass uses
+    company evidence from the subject, sender or current body along with a
+    matching role or requisition ID. Multiple matches require review. Deleted records remain
     deleted. A thread candidate must agree with any extracted role and employer,
     preventing different confirmed vacancies in one thread from being merged.
     New application IDs derive from account/message rather than account/thread,
@@ -143,8 +203,10 @@ normally and advances its checkpoint.
     Reconsiders actionable unmatched messages read during this same job after
     older confirmations create matching records. It reuses parsed `MailEvidence`,
     without another parse, Gmail read or allowance charge. Messages left for
-    review in a previous capped job are not automatically reread; they remain
-    visible under **Settings → Data & recovery**. `mail_reviews.decide()` handles
+    review in a previous capped job remain visible under **Settings → Data &
+    recovery**. After a scanner upgrade, a normal sync checks recent pending
+    reviews once within the three-month window and the usual email allowance.
+    `mail_reviews.decide()` handles
     explicit ignore/link/create decisions there. An update split from its
     confirmation by the cap can therefore require manual review.
 
@@ -214,12 +276,12 @@ lifecycle decision, scanner name and detected message language.
 `extract_confirmation_details()` remains the compatibility interface used by
 agent tools, delegating to this same registry.
 
-`languages.py` contains **English and French** packs shared by every scanner.
-Provider templates, lifecycle wording, month names and Gmail search vocabulary
-are message-language data, independent of the future UI locale. A French email
-is parsed in an English interface. Normalization handles accents and punctuation
-while retaining other scripts for future packs. Date parsing does not depend on
-the machine's locale.
+`languages.py` contains English and French provider and date patterns. The shared
+scanner also recognizes common confirmations, rejections and interview invitations
+in German, Spanish, Italian, Portuguese, Dutch and Polish. These rules and Gmail
+search terms follow the message language independently of the UI language.
+Normalization handles accents and punctuation, and date parsing is independent
+of the machine's locale.
 
 To add a language, register its patterns/month names/search terms and add fixtures
 for each provider, generic confirmation and lifecycle outcome. To add a provider,
@@ -233,10 +295,17 @@ recipient-queue controls include English and French labels.
 
 ## Recipient research queue
 
-Once a local email follow-up has its subject and body prepared, its application
-is queued for recipient research in the same transaction. Known recipients,
-phone messages, closed/deleted applications and imported device messages do not
-trigger automatic public-web searches. Existing searches/results are reused;
+When an open local application is created or imported, it is queued for recipient
+research in the same transaction, even if follow-up preparation is disabled.
+Preparing a local email follow-up also queues research when no job exists. Applications
+with known recipients or phone messages still trigger a search when their posting URL is missing.
+Closed/deleted applications and imported device messages do not trigger automatic public-web searches.
+For a missing URL, research searches for individual vacancies with source-aware
+Indeed or LinkedIn queries where appropriate, checks employer, title, location
+and contract evidence, and retains possible matches for review. A similar
+posting is not proof of the original vacancy, so it never replaces the saved URL
+or establishes a contact's responsibility automatically. Derived page reports
+are saved and reused for recipient research. Existing searches/results are reused;
 explicit retry remains available. No recipient is selected and no email is sent
 automatically.
 

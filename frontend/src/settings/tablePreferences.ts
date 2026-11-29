@@ -8,9 +8,9 @@ export const optionalColumns = [
   { value: 'source', get label() { return t("Source") } },
 ] as const
 export type OptionalColumn = typeof optionalColumns[number]['value']
-export interface TablePreferences { version: 1; columns: OptionalColumn[]; density: 'compact' | 'comfortable'; pageSize: number }
+export interface TablePreferences { version: 1; columns: OptionalColumn[]; density: 'compact' | 'comfortable'; pageSize: number; mobileLayout: 'cards' | 'table' }
 export const tablePreferencesKey = 'application-tracker:table-preferences'
-export const defaultTablePreferences = (): TablePreferences => ({ version: 1, columns: ['outcome', "nextAction"], density: 'compact', pageSize: 20 })
+export const defaultTablePreferences = (): TablePreferences => ({ version: 1, columns: ['nextAction'], density: 'compact', pageSize: 20, mobileLayout: 'cards' })
 export function parseTablePreferences(value: unknown): TablePreferences {
   const result = defaultTablePreferences()
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
@@ -18,6 +18,7 @@ export function parseTablePreferences(value: unknown): TablePreferences {
   if (stored.version !== undefined && stored.version !== 1) return result
   if (Array.isArray(stored.columns)) result.columns = optionalColumns.filter(c => (stored.columns as unknown[]).includes(c.value)).map(c => c.value)
   if (stored.density === 'comfortable') result.density = 'comfortable'
+  if (stored.mobileLayout === 'table') result.mobileLayout = 'table'
   if (typeof stored.pageSize === 'number' && [10, 20, 50, 100].includes(stored.pageSize)) result.pageSize = stored.pageSize
   return result
 }

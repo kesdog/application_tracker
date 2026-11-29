@@ -1,13 +1,13 @@
 """Google Identity Services sign-in, separate from optional Gmail/Drive consent."""
-import hmac
 import secrets
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.google_connection import GoogleConnectionError, ISSUER
+from app.google_connection import GoogleConnectionError
 from app.human_auth import COOKIE, csrf_token, require_origin
 from app.oauth_sessions import OAuthSessionError, OAuthSessionManager
+from app.google_identity import validate_identity
 
 CHALLENGE_COOKIE = '__Host-tracker-signin'
 
@@ -63,12 +63,8 @@ class GoogleWorkspaceLogin:
             raise HTTPException(401, 'Google sign-in expired or belongs to another browser. Try again.') from None
         try:
             claims = self.verifier(data.credential, self.settings.google_client_id)
-            if (claims.get('iss') not in {ISSUER, 'accounts.google.com'}
-                    or claims.get('aud') != self.settings.google_client_id
-                    or claims.get('email_verified') is not True
-                    or not isinstance(claims.get('nonce'), str)
-                    or not hmac.compare_digest(claims['nonce'], nonce)
-                    or claims.get('sub') not in self.subjects):
+            validate_identity(claims, self.settings.google_client_id, nonce)
+            if claims['sub'] not in self.subjects:
                 raise ValueError
         except (GoogleConnectionError, ValueError, TypeError, AttributeError):
             raise HTTPException(401, 'This Google identity could not be verified for this workspace. Use an allowed account or the workspace password.') from None

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from app.session_manager import SessionManager, digest
+from app.session_manager import InactivityPolicy
 
 
 class MemoryStore:
@@ -43,3 +44,11 @@ def test_capacity_is_enforced_by_injected_atomic_store():
     manager = SessionManager(store, lambda: 'credential-version', capacity=2)
     tokens = [manager.create() for _ in range(3)]
     assert len(store.grants) == 2 and not manager.valid(tokens[0])
+
+
+def test_inactivity_deadline_is_exact_and_not_extended_by_reading():
+    now = datetime(2026, 1, 15, tzinfo=timezone.utc)
+    policy = InactivityPolicy(clock=lambda: now)
+    assert not policy.expired(now - timedelta(days=14) + timedelta(microseconds=1))
+    assert policy.expired(now - timedelta(days=14))
+    assert policy.expired(now - timedelta(days=15))

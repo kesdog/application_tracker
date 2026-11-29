@@ -79,8 +79,30 @@ def router():
         return jsonable_encoder(ApplicationRead.model_validate(item))
 
     @route.get('/mail-reviews')
-    def reviews(page: int = Query(1, ge=1), app=Depends(human), session=Depends(database)):
-        return mail_reviews.review_page(session, app.state.google, page)
+    def reviews(page: int = Query(1, ge=1), publicity: bool = False, app=Depends(human), session=Depends(database)):
+        return mail_reviews.review_page(session, app.state.google, page, show_publicity=publicity)
+
+    @route.put('/mail-reviews/{message_id}/filter')
+    def filter_sender(message_id: str, data: mail_reviews.ReviewFilter, app=Depends(human), session=Depends(database)):
+        return mail_reviews.set_sender_filter(session, app.state.google, app.state.mail_provider, message_id, data.kind)
+
+    @route.post('/mail-filters/ignore')
+    def ignore_sender(data: mail_reviews.IgnoreSender, app=Depends(human), session=Depends(database)):
+        return mail_reviews.ignore_sender_address(session, app.state.google, data.sender)
+
+    @route.delete('/mail-filters/{sender}')
+    def remove_filter(sender: str, app=Depends(human), session=Depends(database)):
+        return mail_reviews.remove_sender_filter(session, app.state.google, sender)
+
+    @route.get('/mail-reviews/{message_id}')
+    def review_preview(message_id: str, app=Depends(human), session=Depends(database)):
+        return mail_reviews.preview(session, app.state.google, app.state.mail_provider, message_id)
+
+    @route.post('/mail-reviews/{message_id}/posting')
+    async def review_posting(message_id: str, data: mail_reviews.ReviewPosting, app=Depends(human), session=Depends(database)):
+        account, _ = mail_reviews.identity(app.state.google)
+        mail_reviews.pending_receipt(session, account, message_id)
+        return await mail_reviews.posting_fields(data.url, app.state.settings)
 
     @route.post('/mail-reviews/{message_id}')
     def review(message_id: str, data: mail_reviews.ReviewDecision, app=Depends(human), session=Depends(database)):

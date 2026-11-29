@@ -51,6 +51,8 @@ On narrow windows, navigation opens in a drawer from the left. Keep it closed in
 
 Use compact table rows, aligned headings, and consistent spacing to support comparison between applications. Allow optional columns and row-density choices. Place secondary information below the main value in smaller, readable text.
 
+Use alternating, theme-colored gradients on table rows so the eye can follow a record across columns. Keep overdue and closed markers at the edge of the row. Place Filters next to the application count and table preferences, with the filter form opening below that toolbar.
+
 Keep All applications and Add application as distinct navigation choices. Use the briefcase icon for the list. Make each application row clickable, with a visible keyboard focus, while preserving the behavior of posting and other links inside it. Display contract information in its own optional column, without repeating it in the position title. Use a checked-file icon for Submitted.
 
 Breadcrumbs show the current screen and the application's company. On mobile, use recognizable icons with accessible names to keep the header compact.
@@ -104,19 +106,25 @@ Show one working area at a time. Keep the page title, relevant status, errors an
 
 | Page | Initial focus | Other accessible views |
 | --- | --- | --- |
-| Dashboard | Four summary metrics and upcoming work | Follow-ups and recent activity |
-| All applications | Core identity, state, outcome and next action | Inline filters, extra columns and a one-click Simple view for existing detailed layouts |
+| Dashboard | Four summary metrics and recent activity | Upcoming work and follow-ups |
+| All applications | Core identity, state, outcome, next action and sync | Filters, Simple view and extra columns under Table preferences, and mail scan history under Sync details |
 | Application | Posting, applied date and essential evidence | Direct Follow-ups, Notes, Tasks, Interviews, Documents and Timeline tabs |
 | Add application | The four existing wizard screens | Optional details open directly, without a second opt-in checkbox for notes or reminder overrides |
 | Follow-ups | Message queue | Recipient discovery and attention items; an open message takes the queue's place |
-| Follow-up message | Subject, body, recipient summary, copy and draft actions | Recipient, Schedule, AI assistance and Notes tabs; customization and template replacement are secondary disclosures |
+| Follow-up message | Subject, body, recipient summary, copy and draft actions | Recipient, Schedule and Notes tabs; language versions, customization and template replacement open on request |
 | Tasks | To do | Completed and cancelled history |
 | Interviews | Upcoming conversations | Previous conversations; optional conversation details stay collapsed |
+| Documents | Reusable files and their follow-up readiness | Add a file on request; manage the shared CV in a separate panel |
 | Export | Format and download for all applications | Filtered selection with the familiar filter controls |
 | Settings | Appearance presets and preview | Follow-ups, Google & sync, Phone, Data & recovery, Agent & system |
+| Standalone phone | Pair or unlock, then see records and sync status | Sync details, advanced recovery and storage help open on request |
 
 Keep normal controls within one or two clicks of their page, and supporting controls within three; allow four for a rare review path. For example: application row → Notes → Add note is three clicks from the application list. Settings → Data & recovery → Deleted applications reaches restore controls in three; Settings → Agent & system → Agent connection help → a client guide is four. Contextual sync links open the appropriate Settings category directly. Tabs themselves must not contain further tab hierarchies.
 
 Prefer concise defaults over removing information. Saved table choices remain respected; Simple view and Reset table expose the calmer default. Appearance shows presets first and individual colors on request. Follow-up defaults show the editable message first, with schedule rules, recipient research, customization and preview separated. Connection setup, device sync, agent permissions and system diagnostics remain available without dominating Settings.
 
 Follow-up queue titles open the message directly; do not repeat the same destination as a second generic Review message link in each row. Manual send/completion actions stay under an explicit disclosure beside the main editing flow.
+
+In document lists, lead with the filename and put type, size, and date or reference type on a quieter line. Pair file and action icons with text, and distinguish ready, locked, and unreadable documents with explicit status labels. Use one short hint and the Add a file action when the library is empty. Give the shared CV a single row with its filename and actions. Reveal the file picker and format guidance when adding or replacing it. Let long filenames wrap and actions move below the file details on phones.
+
+Write hints in English and French, and display the version that matches the selected interface language. Put a short hint beside the field or action it explains. Keep longer explanations about permissions, scan limits and recovery under descriptive headings that open on request.

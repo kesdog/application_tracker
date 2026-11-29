@@ -16,17 +16,19 @@ beforeEach(() => vi.clearAllMocks())
 afterEach(() => vi.unstubAllGlobals())
 function tab(wrapper: ReturnType<typeof mount>, label: string) { return wrapper.findAll('[role=tab]').find(item => item.text().startsWith(label))! }
 
-it('keeps the dashboard focused on upcoming work and reveals activity in one click', async () => {
+it('opens the dashboard on Activity and reveals upcoming work in one click', async () => {
   vi.mocked(api.getDashboard).mockResolvedValue({ counts: { active_applications: 2, tasks_due: 1, tasks_overdue: 2, followups_due: 3, followups_overdue: 1, upcoming_interviews: 1 }, upcoming: [], due_followups: [], overdue_followups: [], recent_activity: [{ id: 'event-1', summary: 'Application updated', application, created_at: '2026-10-01T12:00:00Z', actor_type: 'USER' }] } as unknown as api.DashboardData)
   const wrapper = mount(Dashboard, { global })
   await flushPromises()
   expect(wrapper.findAll('.metric')).toHaveLength(4)
   expect(wrapper.findAll('.metric')[1]!.text()).toContain('3')
-  expect(wrapper.get('.recent-panel').isVisible()).toBe(false)
-  await tab(wrapper, 'Activity').trigger('click')
+  expect(tab(wrapper, 'Activity').attributes('aria-selected')).toBe('true')
   expect(wrapper.get('.recent-panel').isVisible()).toBe(true)
   expect(wrapper.get('.followups-panel').isVisible()).toBe(false)
   expect(wrapper.get('.recent-panel a').attributes('href')).toBe('#/applications/app-1')
+  await tab(wrapper, 'Upcoming').trigger('click')
+  expect(tab(wrapper, 'Upcoming').attributes('aria-selected')).toBe('true')
+  expect(wrapper.get('.recent-panel').isVisible()).toBe(false)
 })
 
 it('moves completed tasks to history and exposes reopening without mixing the two lists', async () => {
@@ -54,4 +56,27 @@ it('separates past interviews from upcoming conversations while keeping meeting 
   await tab(wrapper, 'Previous').trigger('click')
   expect(wrapper.get('a[href="https://example.com/meeting"]').isVisible()).toBe(false)
   expect(wrapper.findAll('.work-card').filter(card => card.isVisible())[0]!.text()).toContain('Conversation recorded')
+})
+
+it.each([
+  ['PENDING', 'Complete', 'COMPLETED'],
+  ['COMPLETED', 'Reopen', 'PENDING'],
+] as const)('keeps the %s task list on a valid page after its last row moves out', async (status, action, nextStatus) => {
+  const tasks = Array.from({ length: 11 }, (_, index) => ({
+    id: `task-${index}`, application_id: application.id, application,
+    title: `Task ${index}`, status, due_at: null, description: null,
+  } as api.TaskListItem))
+  vi.mocked(api.listTasks).mockResolvedValue(tasks)
+  vi.mocked(api.updateTask).mockResolvedValue({ ...tasks[10]!, status: nextStatus })
+  const wrapper = mount(Tasks, { global })
+  await flushPromises()
+  if (status !== 'PENDING') await tab(wrapper, 'History').trigger('click')
+  const pagination = wrapper.findAll('.pagination').find(item => item.isVisible())!
+  await pagination.get('button[aria-label="Next Page"]').trigger('click')
+  expect(wrapper.findAll('.task-row').filter(row => row.isVisible())).toHaveLength(1)
+  await wrapper.findAll('button').find(button => button.isVisible() && button.text() === action)!.trigger('click')
+  await flushPromises()
+  const visible = wrapper.findAll('.task-row').filter(row => row.isVisible())
+  expect(visible).toHaveLength(10)
+  expect(visible.some(row => row.text().includes('Task 10'))).toBe(false)
 })

@@ -20,12 +20,11 @@ function clearFilters() { Object.assign(filters, blankFilters()); applyFilters()
 
 <template>
   <section aria-labelledby="export-title">
-    <h2 id="export-title">{{ t("Export applications") }}</h2>
-    <p class="intro">{{ t("Download CSV or Excel files. Filters from the applications list are carried over here.") }}</p>
+    <h2 id="export-title" class="sr-only">{{ t("Export applications") }}</h2>
 
-    <PageTabs :label="t('Export scope')" :tabs="[{ value: 'all', get label() { return t('All applications') } }, { value: 'filtered', get label() { return t('Filtered selection') } }]">
+    <PageTabs :label="t('Export scope')" :tabs="[{ value: 'all', get label() { return t('All applications') }, icon: 'pi-download' }, { value: 'filtered', get label() { return t('Filtered selection') }, icon: 'pi-filter' }]">
       <template #all><div class="export-panel"><label>{{ t("Format") }}<Select class="at-form-control" :aria-label="t('All applications export format')" v-model="format" :options="[{ value: 'csv', label: 'CSV' }, { value: 'xlsx', get label() { return t('Excel (XLSX)') } }]" option-label="label" option-value="value" /></label><a :href="allUrl" :download="`applications.${format}`">{{ t("Export all applications") }}</a></div></template>
-      <template #filtered><ApplicationFilterForm :filters="filters" @apply="applyFilters" @clear="clearFilters" /><div class="export-panel"><label>{{ t("Format") }}<Select class="at-form-control" :aria-label="t('Filtered export format')" v-model="format" :options="[{ value: 'csv', label: 'CSV' }, { value: 'xlsx', get label() { return t('Excel (XLSX)') } }]" option-label="label" option-value="value" /></label><a v-if="hasFilters" class="primary" :href="filteredUrl" :download="`applications.${format}`">{{ t("Export filtered applications") }}</a><p v-else>{{ t("Apply filters to choose the applications to export.") }}</p></div></template>
+      <template #filtered><p class="intro">{{ t('Filters from the applications list are carried over here.') }}</p><ApplicationFilterForm :filters="filters" @apply="applyFilters" @clear="clearFilters" /><div class="export-panel"><label>{{ t("Format") }}<Select class="at-form-control" :aria-label="t('Filtered export format')" v-model="format" :options="[{ value: 'csv', label: 'CSV' }, { value: 'xlsx', get label() { return t('Excel (XLSX)') } }]" option-label="label" option-value="value" /></label><a v-if="hasFilters" class="primary" :href="filteredUrl" :download="`applications.${format}`">{{ t("Export filtered applications") }}</a><p v-else>{{ t("Apply filters to choose the applications to export.") }}</p></div></template>
     </PageTabs>
   </section>
 </template>

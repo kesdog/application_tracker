@@ -15,6 +15,14 @@ const connection = ref<GoogleConnection | null>(null)
 const choices = ref<GoogleCapability[]>([])
 const busy = ref(false)
 const error = ref('')
+// Callback failures return through the same Settings screen as successful consent.
+const returnParams = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+const callbackError = returnParams.get('google_error')
+if (callbackError) {
+  error.value = callbackError
+  returnParams.delete('google_error')
+  window.history.replaceState(null, '', window.location.pathname + window.location.search + '#/settings?' + returnParams.toString())
+}
 const notice = ref('')
 const recoveryKey = ref('')
 const setupOpen = ref(false)
@@ -27,7 +35,10 @@ const labels: { key: GoogleCapability; label: string }[] = [
 async function load() {
   try {
     connection.value = await googleLogin.status()
-    choices.value = labels.filter(item => connection.value?.capabilities[item.key]).map(item => item.key)
+    // Expired access must not silently turn a reconnect into identity-only login.
+    const reconnecting = ['RECONNECT_REQUIRED', 'CREDENTIALS_UNAVAILABLE', 'PARTIAL'].includes(connection.value.status)
+    choices.value = labels.filter(item => connection.value?.capabilities[item.key]
+      || (reconnecting && connection.value?.reconnect_capabilities?.includes(item.key))).map(item => item.key)
   } catch (reason) { error.value = reason instanceof Error ? reason.message : t("Unable to load Google connection.") }
 }
 async function perform(action: () => Promise<void>) {
@@ -89,8 +100,7 @@ onMounted(load)
         <legend>{{ t("Google capabilities") }}</legend>
         <label v-for="item in labels" :key="item.key"><input v-model="choices" type="checkbox" :value="item.key" /> {{ messageText(String((item.label) ?? '')) }} <small>{{ connection.capabilities[item.key] ? t("Granted") : t("Not granted") }}</small></label>
       </fieldset>
-      <p>{{ t("Changing capabilities opens a new Google consent flow. Reconnect with the same account; disconnect first to choose another. Gmail drafts are created only on request. Nothing is sent.") }}</p>
-      <p v-if="connection.configured && !connection.email && !choices.length">{{ t("Connect your Google account now. Gmail and Drive permissions are optional.") }}</p>
+      <details><summary>{{ t('About Google permissions') }}</summary><p>{{ t("Changing capabilities opens a new Google consent flow. Reconnect with the same account; disconnect first to choose another. Gmail drafts are created only on request. Nothing is sent.") }}</p><p>{{ t("Your connection is kept through app updates. Reconnect after two weeks without using the app, or if Google permissions change or access is revoked.") }}</p></details>
       <div class="actions"><Button v-if="connection.email" type="button" severity="secondary" :disabled="busy" @click="connect">{{ t("Reconnect Google") }}</Button><Button type="button" severity="secondary" :disabled="busy" @click="load">{{ t("Refresh connection") }}</Button></div>
       <details v-if="connection.capabilities.drive"><summary>{{ t("Test encrypted Drive app data") }}</summary><p>{{ t("Use a 32-byte base64 recovery key you generated and saved yourself. Keep it separate from your tracker and Google credentials. This verifies and removes one encrypted test object. Phone sync is not enabled.") }}</p><label :for="`${id}-drive-key`">{{ t("Your recovery key") }}</label><input :id="`${id}-drive-key`" v-model="recoveryKey" type="password" autocomplete="off" spellcheck="false" /><Button type="button" :disabled="busy || !recoveryKey.trim()" @click="driveTest">{{ t("Test encrypted app data") }}</Button></details>
     </template>

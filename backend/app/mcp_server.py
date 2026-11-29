@@ -5,6 +5,7 @@ is checked against the database for every tool call, so regeneration revokes a
 running MCP client's old token immediately.
 """
 from contextvars import ContextVar
+from datetime import datetime, timezone
 import json
 import os
 
@@ -23,12 +24,30 @@ from app.database import create_database, migrate_database
 from app.agent_schemas import AgentApplicationCreate, AgentApplicationFilters, AgentApplicationUpdate
 from app.posting_review import PostingReviewCreate
 from app.interview_schemas import InterviewCreate, InterviewUpdate
-from app.work_schemas import FollowUpCreate, FollowUpUpdate, NoteCreate, TaskCreate
+from app.work_schemas import FollowUpCreate, FollowUpUpdate, NoteCreate, NoteUpdate, TaskCreate, TaskUpdate
 from app.followup_ai import FollowUpResult
+from app.recipient_investigations import Finding
 
 
 _request_token: ContextVar[str | None] = ContextVar("mcp_request_token", default=None)
 _request_client: ContextVar[str] = ContextVar('mcp_request_client', default='unknown')
+
+
+def _input(model, *, exclude_unset=False):
+    """Keep UTC offsets when a validated input normalizes datetimes for storage.
+
+    The operation layer validates the serialized payload again, just as REST
+    does. Naive UTC storage values must regain their timezone at this boundary.
+    """
+    def encode(value):
+        if isinstance(value, datetime):
+            return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).isoformat()
+        if isinstance(value, dict):
+            return {key: encode(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [encode(item) for item in value]
+        return value
+    return encode(model.model_dump(mode='python', exclude_unset=exclude_unset))
 
 
 class BearerTokenMiddleware(BaseHTTPMiddleware):
@@ -40,7 +59,7 @@ class BearerTokenMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
         authorization = request.headers.get("authorization", "")
-        token = authorization[7:] if authorization.startswith("Bearer ") else None
+        token = agent_auth.bearer_token(authorization)
         with Session(self.engine) as session:
             valid = agent_auth.token_valid(session, token)
         if not valid:
@@ -113,6 +132,51 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
         return call('get_recipient_research', {'application_id': application_id})
 
     @server.tool()
+    def list_recipient_investigations(state: str | None = None, limit: int = 20) -> dict:
+        """Find automatic crawler handoffs waiting for investigation. Lead-only crawler results also escalate."""
+        return call('list_recipient_investigations', {'state': state, 'limit': limit})
+
+    @server.tool()
+    def claim_recipient_investigation(task_id: str | None = None, idempotency_key: str | None = None) -> dict:
+        """Claim one durable task (180-second lease, two investigators max). Read its packet and inspect sources; never send/draft mail."""
+        return call('claim_recipient_investigation', {'task_id': task_id, 'idempotency_key': idempotency_key})
+
+    @server.tool()
+    def get_recipient_investigation(task_id: str) -> dict:
+        """Read the application revision, private linked-message references, accumulated reports, rejections and previous attempts. Never put private evidence into public queries."""
+        return call('get_recipient_investigation', {'task_id': task_id})
+
+    @server.tool()
+    def renew_recipient_investigation(task_id: str, lease_id: str, idempotency_key: str | None = None) -> dict:
+        """Renew your investigation lease while working, bounded to fifteen minutes per attempt."""
+        return call('renew_recipient_investigation', {'task_id': task_id, 'lease_id': lease_id, 'idempotency_key': idempotency_key})
+
+    @server.tool()
+    def inspect_recipient_source(task_id: str, lease_id: str, url: str, idempotency_key: str | None = None) -> dict:
+        """Inspect a public evidence URL using source adapters, save the derived report and return its evidence ID. Six page reads per attempt; no access bypass."""
+        return call('inspect_recipient_source', {'task_id': task_id, 'lease_id': lease_id, 'url': url, 'idempotency_key': idempotency_key})
+
+    @server.tool()
+    def search_recipient_sources(task_id: str, lease_id: str, purpose: str, idempotency_key: str | None = None) -> dict:
+        """Search for exact_vacancy, employer_careers or recruiting_contact. Two bounded searches per attempt; queries exclude private mailbox data."""
+        return call('search_recipient_sources', {'task_id': task_id, 'lease_id': lease_id, 'purpose': purpose, 'idempotency_key': idempotency_key})
+
+    @server.tool()
+    def read_recipient_application_mail(task_id: str, lease_id: str) -> dict:
+        """Check at most three directly linked messages, reading delivery metadata before any body. Strict three-month lookback. Return derived reply/trail evidence, never send mail."""
+        return call('read_recipient_application_mail', {'task_id': task_id, 'lease_id': lease_id})
+
+    @server.tool()
+    def resolve_recipient_investigation(task_id: str, lease_id: str, outcome: str, summary: str,
+                                       finding: Finding | None = None, portal_evidence_id: str | None = None,
+                                       employer_quote: str | None = None,
+                                       idempotency_key: str | None = None) -> dict:
+        """Report verified, no_email, portal_only, unresolved, retryable_failure or authorization_required. A verified finding needs inspected employer and explicit recruiting evidence IDs. Findings return for human review and never replace selected recipients."""
+        return call('resolve_recipient_investigation', {'task_id': task_id, 'lease_id': lease_id,
+            'outcome': outcome, 'summary': summary, 'finding': finding.model_dump(mode='json') if finding else None,
+            'portal_evidence_id': portal_evidence_id, 'employer_quote': employer_quote, 'idempotency_key': idempotency_key})
+
+    @server.tool()
     def queue_recipient_research(application_id: str, refresh_pages: bool = False, idempotency_key: str | None = None) -> dict:
         """Queue public recipient research (max five concurrent jobs). Reuse saved reports by default; refresh_pages explicitly permits fetching them again. Requires the tracker backend running. Never sends email."""
         return call('queue_recipient_research', {'application_id': application_id, 'refresh_pages': refresh_pages, 'idempotency_key': idempotency_key})
@@ -150,7 +214,7 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
     @server.tool()
     def find_possible_duplicates(application: AgentApplicationCreate) -> list:
         """Check an application draft for likely duplicate records."""
-        return call("find_possible_duplicates", {"application": application.model_dump(mode="json")})
+        return call("find_possible_duplicates", {"application": _input(application)})
 
     @server.tool()
     def extract_confirmation_posting_link(confirmation_email: str) -> dict:
@@ -160,7 +224,7 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
     @server.tool()
     def create_application(application: AgentApplicationCreate, confirmation_email: str | None = None, idempotency_key: str | None = None) -> dict:
         """Create using CDI/CDD/PART_TIME/APPRENTICESHIP_INTERNSHIP or null if unknown. Use the original email's YYYY-MM-DD date and supply confirmation text/HTML to recover employer and posting links. A missing job URL is allowed with email evidence. An idempotency key makes retries safe."""
-        return call("create_application", {"application": application.model_dump(mode="json"), "confirmation_email": confirmation_email, "idempotency_key": idempotency_key})
+        return call("create_application", {"application": _input(application), "confirmation_email": confirmation_email, "idempotency_key": idempotency_key})
 
     @server.tool()
     def extract_confirmation_details(confirmation_email: str) -> dict:
@@ -175,12 +239,12 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
     @server.tool()
     def record_posting_review(application_id: str, review: PostingReviewCreate, idempotency_key: str | None = None) -> dict:
         """Record a browser review with page URL, notes and check date. Match the same role/employer/location and job ID before concluding LIVE/CLOSED or replacing a URL. No search results alone means UNKNOWN. Never changes application lifecycle."""
-        return call("record_posting_review", {"application_id": application_id, "review": review.model_dump(mode="json"), 'idempotency_key': idempotency_key})
+        return call("record_posting_review", {"application_id": application_id, "review": _input(review), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def update_application(application_id: str, changes: AgentApplicationUpdate, idempotency_key: str | None = None) -> dict:
         """Update provided fields only. Contracts use CDI/CDD/PART_TIME/APPRENTICESHIP_INTERNSHIP or null if unknown; dates use verified YYYY-MM-DD email evidence. Do not fill missing facts with placeholders. The change is recorded as agent activity."""
-        return call("update_application", {"application_id": application_id, "changes": changes.model_dump(mode="json", exclude_unset=True), 'idempotency_key': idempotency_key})
+        return call("update_application", {"application_id": application_id, "changes": _input(changes, exclude_unset=True), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def check_posting_status(application_id: str, idempotency_key: str | None = None) -> dict:
@@ -190,22 +254,22 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
     @server.tool()
     def create_timeline_entry(application_id: str, entry: TimelineEntryCreate, idempotency_key: str | None = None) -> dict:
         """Add a manual email timeline event at a verified timestamp. It never changes automatic system history."""
-        return call("create_timeline_entry", {"application_id": application_id, "entry": entry.model_dump(mode="json"), 'idempotency_key': idempotency_key})
+        return call("create_timeline_entry", {"application_id": application_id, "entry": _input(entry), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def update_timeline_entry(application_id: str, event_id: str, changes: TimelineEntryUpdate, idempotency_key: str | None = None) -> dict:
         """Edit a manual timeline entry. System-created events cannot be edited."""
-        return call("update_timeline_entry", {"application_id": application_id, "event_id": event_id, "changes": changes.model_dump(mode="json", exclude_unset=True), 'idempotency_key': idempotency_key})
+        return call("update_timeline_entry", {"application_id": application_id, "event_id": event_id, "changes": _input(changes, exclude_unset=True), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def create_note(application_id: str, note: NoteCreate, idempotency_key: str | None = None) -> dict:
         """Create an application note; this never sends a message. Use an idempotency key for retry safety."""
-        return call("create_note", {"application_id": application_id, "note": note.model_dump(mode="json"), "idempotency_key": idempotency_key})
+        return call("create_note", {"application_id": application_id, "note": _input(note), "idempotency_key": idempotency_key})
 
     @server.tool()
     def create_followup(application_id: str, followup: FollowUpCreate, idempotency_key: str | None = None) -> dict:
         """Create a follow-up record only; it never sends email or calls. Use an idempotency key for retry safety."""
-        return call("create_followup", {"application_id": application_id, "followup": followup.model_dump(mode="json"), "idempotency_key": idempotency_key})
+        return call("create_followup", {"application_id": application_id, "followup": _input(followup), "idempotency_key": idempotency_key})
 
     @server.tool()
     def mark_followup_sent(application_id: str, followup_id: str, expected_revision: int, idempotency_key: str | None = None) -> dict:
@@ -213,19 +277,34 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
         return call("mark_followup_sent", {"application_id": application_id, "followup_id": followup_id, 'expected_revision': expected_revision, 'idempotency_key': idempotency_key})
 
     @server.tool()
-    def get_followup_request(application_id: str, followup_id: str) -> dict:
+    def get_followup_request(application_id: str, followup_id: str, library_document_ids: list[str] | None = None) -> dict:
         """Get prepared text, variables and global/job/message customization. Use shared tracker mailbox tools when connected; do not send or approve."""
-        return call("get_followup_request", {"application_id": application_id, "followup_id": followup_id})
+        return call("get_followup_request", {"application_id": application_id, "followup_id": followup_id, "library_document_ids": library_document_ids or []})
+
+    @server.tool()
+    def list_library_documents() -> dict:
+        """List reusable CVs and letters. Pass selected IDs to get_followup_request for the same tailoring evidence as the human editor."""
+        return call("list_library_documents", {})
+
+    @server.tool()
+    def update_followup(application_id: str, followup_id: str, changes: FollowUpUpdate, idempotency_key: str | None = None) -> dict:
+        """Edit recipient, channel, due date, snooze, archive or message using expected_revision. Cannot approve or send; use mark_followup_sent only to record an already sent message."""
+        return call("update_followup", {"application_id": application_id, "followup_id": followup_id, "changes": _input(changes, exclude_unset=True), "idempotency_key": idempotency_key})
+
+    @server.tool()
+    def update_note(application_id: str, note_id: str, changes: NoteUpdate, idempotency_key: str | None = None) -> dict:
+        """Edit an application note's content or type, preserving the human workflow's audit history."""
+        return call("update_note", {"application_id": application_id, "note_id": note_id, "changes": _input(changes, exclude_unset=True), "idempotency_key": idempotency_key})
 
     @server.tool()
     def revise_followup(application_id: str, followup_id: str, changes: FollowUpUpdate, idempotency_key: str | None = None) -> dict:
         """Revise content with expected_revision. Never sends or marks ready. Stale results are rejected."""
-        return call("revise_followup", {"application_id": application_id, "followup_id": followup_id, "changes": changes.model_dump(mode="json", exclude_unset=True), 'idempotency_key': idempotency_key})
+        return call("revise_followup", {"application_id": application_id, "followup_id": followup_id, "changes": _input(changes, exclude_unset=True), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def report_followup_result(application_id: str, followup_id: str, result: FollowUpResult, idempotency_key: str | None = None) -> dict:
         """Report a revision, explicitly requested mailbox draft, skip, clarification or failure. Never sends or approves."""
-        return call("report_followup_result", {"application_id": application_id, "followup_id": followup_id, "result": result.model_dump(mode="json"), 'idempotency_key': idempotency_key})
+        return call("report_followup_result", {"application_id": application_id, "followup_id": followup_id, "result": _input(result), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def draft_followup(application_id: str, followup_id: str, content: str, expected_revision: int, operation_id: str | None = None, idempotency_key: str | None = None) -> dict:
@@ -236,7 +315,7 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
     @server.tool()
     def create_task(application_id: str, task: TaskCreate, idempotency_key: str | None = None) -> dict:
         """Create a task; it does not perform or submit work automatically. Use an idempotency key for retries."""
-        return call("create_task", {"application_id": application_id, "task": task.model_dump(mode="json"), "idempotency_key": idempotency_key})
+        return call("create_task", {"application_id": application_id, "task": _input(task), "idempotency_key": idempotency_key})
 
     @server.tool()
     def complete_task(application_id: str, task_id: str, idempotency_key: str | None = None) -> dict:
@@ -244,14 +323,19 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
         return call("complete_task", {"application_id": application_id, "task_id": task_id, 'idempotency_key': idempotency_key})
 
     @server.tool()
+    def update_task(application_id: str, task_id: str, changes: TaskUpdate, idempotency_key: str | None = None) -> dict:
+        """Edit a task's title, description, due date or status, including reopening completed tasks."""
+        return call("update_task", {"application_id": application_id, "task_id": task_id, "changes": _input(changes, exclude_unset=True), "idempotency_key": idempotency_key})
+
+    @server.tool()
     def create_interview(application_id: str, interview: InterviewCreate, idempotency_key: str | None = None) -> dict:
         """Schedule a tracker interview without creating an external calendar event. Use an idempotency key for retries."""
-        return call("create_interview", {"application_id": application_id, "interview": interview.model_dump(mode="json"), "idempotency_key": idempotency_key})
+        return call("create_interview", {"application_id": application_id, "interview": _input(interview), "idempotency_key": idempotency_key})
 
     @server.tool()
     def update_interview(application_id: str, interview_id: str, changes: InterviewUpdate, idempotency_key: str | None = None) -> dict:
         """Update an interview."""
-        return call("update_interview", {"application_id": application_id, "interview_id": interview_id, "changes": changes.model_dump(mode="json", exclude_unset=True), 'idempotency_key': idempotency_key})
+        return call("update_interview", {"application_id": application_id, "interview_id": interview_id, "changes": _input(changes, exclude_unset=True), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def get_interview_context(interview_id: str) -> dict:

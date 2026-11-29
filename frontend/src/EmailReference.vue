@@ -19,7 +19,7 @@ function linkLabel(label: string, index: number) {
 
 <template>
   <span class="email-references"><template v-for="(item, index) in references" :key="item.reference">
-    <a v-if="item.url" :href="item.url" :title="t('{p0} (opens in a new tab)', { p0: linkLabel(item.label, index) })" :aria-label="t('{p0}{p1} (opens in a new tab)', { p0: linkLabel(item.label, index), p1: context ? ` for ${context}` : '' })" target="_blank" rel="noopener noreferrer"><span>{{ messageText(String((linkLabel(item.label, index)) ?? '')) }}</span><i class="pi pi-external-link" aria-hidden="true" /></a>
+    <a v-if="item.url" :href="item.url" :title="t('{p0} (opens in a new tab)', { p0: linkLabel(item.label, index) })" :aria-label="t('{p0}{p1} (opens in a new tab)', { p0: linkLabel(item.label, index), p1: context ? t(' for {p0}', { p0: context }) : '' })" target="_blank" rel="noopener noreferrer"><span>{{ messageText(String((linkLabel(item.label, index)) ?? '')) }}</span><i class="pi pi-external-link" aria-hidden="true" /></a>
     <span v-else>{{ item.reference }}</span>
   </template></span>
 </template>

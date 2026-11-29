@@ -14,28 +14,51 @@ VENDOR = {'toolbox': 'libs/portable-webtoolbox-embedded-v0.7.0/webtoolbox-embedd
 SEGMENTS = BACKEND | FRONTEND | VENDOR.keys() | {'tooling'}
 MAILBOX_CONSUMERS = {'applications', 'sync', 'activity', 'migrations', 'followups', 'auth', 'system'}
 
+# HTTP adapters have different consumers from similarly named domain services.
+BACKEND_ROUTE_CONSUMERS = {
+    '__init__': BACKEND,
+    'dependencies': BACKEND,
+    'applications': {'applications', 'posting', 'auth', 'sync', 'agent', 'system'},
+    'connections': {'auth', 'agent', 'sync', 'followups', 'system'},
+    'recipients': {'followups', 'applications', 'agent', 'auth', 'system'},
+    'followups': {'followups', 'auth', 'agent', 'notifications', 'sync'},
+    'documents': {'documents', 'followups', 'auth', 'agent'},
+    'notifications': {'notifications', 'auth'},
+    'agent': {'agent', 'auth', 'followups', 'interviews', 'posting'},
+    'work': {'work', 'activity', 'auth', 'agent', 'sync'},
+    'interviews': {'interviews', 'auth', 'agent', 'dashboard', 'sync'},
+    'system': {'system', 'dashboard', 'documents', 'applications', 'auth', 'notifications', 'sync'},
+}
+
 # Shared persistence, application services/schemas, startup and configuration
 # affect all backend features. Smaller modules list their consumers explicitly.
 BACKEND_MODULES = {
+    'runtime': BACKEND,
+    'http_policy': BACKEND,
+    'http_errors': BACKEND,
+    'frontend_serving': {'system', 'auth', 'sync'},
     'desktop': {'system'},
     'desktop_platform': {'system'},
     'application_merge': {'applications', 'sync', 'followups', 'activity', 'documents'},
     'secret_store': {'auth', 'agent', 'sync'},
     'application_import': {'applications', 'documents', 'migrations', 'auth'},
     'mail_reviews': {'applications', 'followups', 'auth'},
+    'mail_filters': MAILBOX_CONSUMERS | {'posting', 'agent'},
     'workspace_routes': {'applications', 'documents', 'auth', 'sync', 'migrations'},
     'application_sync': MAILBOX_CONSUMERS,
     'mailbox_scan': MAILBOX_CONSUMERS,
     'mailbox_import': MAILBOX_CONSUMERS,
     'mailbox_evidence': MAILBOX_CONSUMERS,
     'mailbox_matching': MAILBOX_CONSUMERS,
+    'mailbox_sent': MAILBOX_CONSUMERS,
+    'mailbox_search': MAILBOX_CONSUMERS | {'agent'},
     'activity': BACKEND,
     'activity_schemas': {'activity', 'agent'},
     'work': BACKEND,
     'work_schemas': BACKEND,
     'interviews': {'interviews', 'dashboard', 'activity', 'agent'},
     'interview_schemas': {'interviews', 'agent', 'activity', 'dashboard'},
-    'documents': {'documents', 'agent', 'interviews', 'auth'},
+    'documents': {'documents', 'agent', 'interviews', 'auth', 'followups'},
     'document_schemas': {'documents', 'agent', 'interviews', 'auth'},
     'exports': {'documents', 'applications', 'dashboard'},
     'dashboard': {'dashboard', 'agent', 'followups', 'notifications'},
@@ -45,12 +68,20 @@ BACKEND_MODULES = {
     'followup_ai': {'followups', 'agent', 'activity', 'auth'},
     'recipient_discovery': {'followups', 'applications', 'agent', 'activity', 'auth', 'migrations', 'system', 'sync'},
     'recipient_research': {'followups', 'system'},
+    'recipient_mail': {'followups', 'applications', 'auth', 'system'},
+    'recipient_sources': {'followups', 'posting', 'system'},
+    'recipient_investigations': {'followups', 'agent', 'auth', 'migrations', 'system'},
+    'recipient_agent': {'followups', 'agent', 'auth', 'system'},
+    'recipient_codex': {'followups', 'agent', 'auth', 'system'},
+    'recipient_consumer': {'followups', 'agent', 'auth', 'system'},
+    'recipient_agent_service': {'followups', 'agent', 'auth', 'system'},
     'recipient_reports': {'followups', 'agent', 'auth', 'migrations', 'system'},
     'followup_reminders': {'followups', 'notifications', 'dashboard', 'agent'},
     'integrations': {'followups', 'interviews', 'notifications', 'agent', 'auth'},
     'google_login': {'agent', 'followups', 'auth', 'migrations', 'system'},
     'google_workspace_auth': {'auth'},
-    'ai_connections': {'auth'},
+    'google_identity': {'agent', 'auth', 'followups', 'sync', 'system', 'applications', 'migrations'},
+    'ai_connections': {'auth', 'followups'},
     'google_client_setup': {'agent', 'followups', 'auth', 'migrations', 'system', 'sync', 'applications'},
     'oauth_sessions': {'agent', 'followups', 'auth', 'migrations', 'system'},
     'google_connection': {'agent', 'followups', 'auth', 'migrations', 'system', 'sync', 'applications'},
@@ -73,9 +104,9 @@ BACKEND_MODULES = {
     'push': {'notifications'}, 'push_keys': {'notifications'},
     'posting_checker': {'posting', 'agent'}, 'posting_service': {'posting', 'activity', 'agent'},
     'posting_review': {'posting', 'agent'},
-    'confirmation_details': {'posting', 'agent', 'applications'}, 'confirmation_links': {'posting', 'agent', 'applications'},
+    'confirmation_details': {'posting', 'agent', 'applications'}, 'confirmation_links': MAILBOX_CONSUMERS | {'posting', 'agent'},
     'contract_types': {'applications', 'dashboard', 'agent', 'documents'},
-    'job_sources': {'applications', 'posting', 'agent'},
+    'job_sources': MAILBOX_CONSUMERS | {'posting', 'agent'},
     'invalidation': {'agent', 'auth', 'activity', 'work', 'followups', 'interviews', 'posting', 'applications'},
 }
 
@@ -138,7 +169,7 @@ def select(paths, graph=None):
             if any(path.startswith(target + '/') for target in VENDOR.values()):
                 backend.update(VENDOR)
             else:
-                backend.update({'followups', 'agent', 'system', *VENDOR})
+                backend.update({'applications', 'followups', 'agent', 'system', *VENDOR})
         elif path.startswith('backend/tests/'):
             if len(parts) >= 4 and parts[2] in BACKEND:
                 backend.add(parts[2])
@@ -148,7 +179,9 @@ def select(paths, graph=None):
             backend.update(BACKEND)
         elif path.startswith('backend/app/'):
             stem = Path(path).stem
-            if path.startswith('backend/app/mail_scanners/'):
+            if path.startswith('backend/app/routes/'):
+                backend.update(BACKEND_ROUTE_CONSUMERS.get(stem, BACKEND))
+            elif path.startswith('backend/app/mail_scanners/'):
                 backend.update({'applications', 'posting', 'agent', 'sync', 'activity', 'migrations', 'auth', 'system', 'followups'})
             elif stem in BACKEND_MODULES:
                 backend.update(BACKEND_MODULES[stem])

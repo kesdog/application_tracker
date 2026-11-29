@@ -43,18 +43,20 @@ onMounted(load)
 <template>
   <section class="mail-sync-settings" :aria-labelledby="`${id}-heading`">
     <h3 :id="`${id}-heading`">{{ t("Mail scan & updates") }}</h3>
-    <p>{{ t("Choose how much new mail to check when you sync applications.") }}</p>
     <p v-if="loading" role="status">{{ t("Loading mail scan settings…") }}</p>
     <form v-else @submit.prevent="save">
       <label :for="`${id}-boundary`">{{ t('Earliest application date') }}</label>
       <input :id="`${id}-boundary`" v-model="notBefore" type="date" min="2026-01-01" required :disabled="saving" />
-      <p>{{ t('Older applications are excluded even when they are mentioned in recent mail. This boundary also applies to existing Gmail connections.') }}</p>
       <label :for="`${id}-limit`">{{ t("Maximum new emails per sync") }}</label>
       <InputNumber v-model="limit" :input-id="`${id}-limit`" :min="1" :max="1000" :max-fraction-digits="0" :use-grouping="false" :disabled="saving" :pt="{ pcInputText: { root: { 'aria-describedby': `${id}-help` } } }" />
-      <p :id="`${id}-help`">{{ t("Default: 100. Choose 1–1,000. Each new email uses one place, including emails that need review. Previously checked emails do not count again. Each email can add or update at most one application. This limit applies to Gmail; device sync still runs separately.") }}</p>
-      <p>{{ t("When the limit is reached, saved changes are kept. Use Continue sync to check more mail. Nothing is sent.") }}</p>
+      <p :id="`${id}-help`">{{ t('Default is 100 new emails per sync. Choose from 1 to 1,000.') }}</p>
       <Button type="submit" :disabled="saving">{{ saving ? t("Saving…") : t("Save mail scan settings") }}</Button>
       <Button v-if="error" type="button" severity="secondary" :disabled="saving" @click="load">{{ t("Reload mail scan limit") }}</Button>
+      <details><summary>{{ t('How mail scanning works') }}</summary>
+        <p>{{ t('Older submissions are not imported as new applications. Newer emails can still update applications already tracked, including older ones. This mail boundary also applies to existing Gmail connections.') }}</p>
+        <p>{{ t('Each new email counts once, including emails sent for review. Each email can update or add one application. Device sync runs separately.') }}</p>
+        <p>{{ t("When the limit is reached, saved changes are kept. Use Continue sync to check more mail. Nothing is sent.") }}</p>
+      </details>
     </form>
     <p v-if="error" role="alert">{{ errorText(String((error) ?? '')) }}</p>
     <p v-if="notice" role="status">{{ messageText(String((notice) ?? '')) }}</p>
@@ -63,6 +65,7 @@ onMounted(load)
 
 <style scoped>
 .mail-sync-settings { padding:24px; margin:20px 0; border:1px solid var(--at-border); border-radius:8px; background:var(--at-surface); }
+input[type=date] { display:block; width:min(100%,20rem); min-height:44px; padding:10px 12px; border:1px solid var(--at-border); border-radius:6px; color:var(--at-text); background:var(--at-surface); font:inherit; }
 p { color:var(--at-text-muted); line-height:1.5; }label { display:block; font-weight:600; margin:12px 0 8px; }button { margin:8px 8px 0 0; }
 @media(max-width:650px) { .mail-sync-settings { padding:16px; } }
 </style>

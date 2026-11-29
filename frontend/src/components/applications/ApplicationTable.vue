@@ -2,8 +2,12 @@
 import { t, messageText, errorText } from '../../i18n'
 
 import { computed, ref, watch } from 'vue'
-import DataTable, { type DataTablePassThroughMethodOptions } from 'primevue/datatable'
+import DataTable, { type DataTablePassThroughMethodOptions, type DataTableSortEvent } from 'primevue/datatable'
 import Column from 'primevue/column'
+import Button from 'primevue/button'
+import ScrollRegion from '../shared/ScrollRegion.vue'
+import ApplicationCards from './ApplicationCards.vue'
+import { useMediaQuery } from '../../composables/useMediaQuery'
 import type { Application, DashboardData } from '../../api'
 import { applicationRowClass, contractLabel, positionLabel, remotePolicyMeta, sourceLabel } from '../../presentation/applicationPresentation'
 import { nextApplicationAction } from '../../presentation/nextAction'
@@ -19,9 +23,17 @@ import { followupTargetStatus } from '../../presentation/followupTargets'
 
 const props = defineProps<{ applications: Application[]; dashboard: DashboardData | null; overdueIds: Set<string>; loading: boolean; hasFilters: boolean; error: boolean }>()
 const first = ref(0)
+const sortField = ref<keyof Application>('date_applied')
+const sortOrder = ref(-1)
+const mobile = useMediaQuery('(max-width: 760px)')
+const showCards = computed(() => mobile.value && tablePreferences.mobileLayout === 'cards')
 const columns = computed(() => new Set(tablePreferences.columns))
 watch(() => props.applications, () => { first.value = 0 })
 watch(() => tablePreferences.pageSize, () => { first.value = 0 })
+function sorted(event: DataTableSortEvent) {
+  if (typeof event.sortField === 'string') sortField.value = event.sortField as keyof Application
+  sortOrder.value = event.sortOrder ?? -1
+}
 function openRow(event: { originalEvent: Event; data: Application }) {
   if ((event.originalEvent.target as Element)?.closest("a, button, input, select, textarea")) return
   const mouse = event.originalEvent as MouseEvent
@@ -40,8 +52,15 @@ function rowKeyboard(event: KeyboardEvent, row: Application) {
 }
 </script>
 <template>
-  <div class="table-panel" :aria-busy="loading" :class="`density-${tablePreferences.density}`">
-    <DataTable v-model:first="first" :value="applications" data-key="id" :pt="{ bodyRow: rowAttributes }" @row-click="openRow" paginator :rows="tablePreferences.pageSize" :rows-per-page-options="[10, 20, 50, 100]" :loading="loading" sort-field="date_applied" :sort-order="-1" :row-class="(row: Application) => applicationRowClass(row, overdueIds)" paginator-template="FirstPageLink PrevPageLink PageLinks NextPageLink LastPageLink RowsPerPageDropdown CurrentPageReport" :current-page-report-template="t('{first}–{last} of {totalRecords}')" :table-props="{ 'aria-label': t('Applications') }" :table-style="{ minWidth: '48rem' }" @update:rows="updateTablePreferences({ pageSize: $event })">
+  <div class="table-panel at-striped-table" :aria-busy="loading" :class="`density-${tablePreferences.density}`">
+  <div v-if="mobile" class="mobile-layout" role="group" :aria-label="t('Application layout')">
+    <Button type="button" severity="secondary" :outlined="!showCards" :aria-pressed="showCards" icon="pi pi-th-large" :label="t('Cards')" @click="updateTablePreferences({ mobileLayout: 'cards' })" />
+    <Button type="button" severity="secondary" :outlined="showCards" :aria-pressed="!showCards" icon="pi pi-table" :label="t('Table')" @click="updateTablePreferences({ mobileLayout: 'table' })" />
+  </div>
+    <ApplicationCards v-if="showCards && applications.length" v-model:first="first" :applications="applications" :dashboard="dashboard" :overdue-ids="overdueIds" :sort-field="sortField" :sort-order="sortOrder" />
+    <p v-else-if="showCards" class="empty" role="status">{{ loading ? t("Loading applications…") : error ? t("Applications could not be loaded. Try refreshing the list.") : hasFilters ? t("No applications match these filters.") : t("No applications yet. Add your first submitted application to get started.") }}</p>
+    <ScrollRegion v-else :label="t('Applications')" target="[data-pc-section='tablecontainer']">
+    <DataTable v-model:first="first" :value="applications" data-key="id" :pt="{ bodyRow: rowAttributes }" @row-click="openRow" paginator :rows="tablePreferences.pageSize" :rows-per-page-options="[10, 20, 50, 100]" :loading="loading" :sort-field="sortField" :sort-order="sortOrder" @sort="sorted" :row-class="(row: Application) => applicationRowClass(row, overdueIds)" paginator-template="PrevPageLink PageLinks NextPageLink RowsPerPageDropdown CurrentPageReport" :current-page-report-template="t('{first}–{last} of {totalRecords}')" :table-props="{ 'aria-label': t('Applications') }" :table-style="{ minWidth: '48rem' }" @update:rows="updateTablePreferences({ pageSize: $event })">
       <template #empty><p class="empty" :role="loading ? 'status' : undefined">{{ errorText(String((loading ? t("Loading applications…") : error ? t("Applications could not be loaded. Try refreshing the list.") : hasFilters ? t("No applications match these filters.") : t("No applications yet. Add your first submitted application to get started.")) ?? '')) }}</p></template>
       <Column field="date_applied" :header="t('Date applied')" sortable><template #body="{ data }"><span class="date-cell">{{ data.date_applied }}</span></template></Column>
       <Column field="company" :header="t('Company')" sortable><template #body="{ data }"><strong class="company">{{ data.company }}</strong><small v-if="data.intermediary" class="secondary">{{ t("Via") }} {{ data.intermediary }}</small></template></Column>
@@ -53,23 +72,33 @@ function rowKeyboard(event: KeyboardEvent, row: Application) {
       <Column v-if="columns.has('nextAction')" :header="t('Next action')"><template #body="{ data }"><ApplicationNextAction :action="nextApplicationAction(data.id, dashboard)" /></template></Column>
       <Column v-if="columns.has('source')" :header="t('Source')"><template #body="{ data }"><div class="source-cell"><span>{{ sourceLabel(data.source) }}</span><a v-if="data.job_url" :href="data.job_url" target="_blank" rel="noopener noreferrer" :aria-label="t('Open posting for {p0} at {p1}', { p0: data.job_title, p1: data.company })">{{ t("Posting") }} <i class="pi pi-external-link" aria-hidden="true" /></a></div></template></Column>
     </DataTable>
+    </ScrollRegion>
   </div>
 </template>
 <style scoped>
-.table-panel { background:var(--at-surface); border:1px solid var(--at-border); border-radius:8px; overflow:hidden; }
+.mobile-layout { display:flex; flex-wrap:wrap; gap:12px; padding:16px; border-bottom:1px solid var(--at-border); }
+.mobile-layout > :deep(button) { flex:1; }
+.table-panel { background:var(--at-surface); border:1px solid var(--at-border); border-radius:12px; overflow:hidden; }
 :deep(.p-datatable-table-container) { overflow-x:auto; }
-:deep(.p-datatable-thead > tr > th) { white-space:nowrap; font-size:12px; }
-:deep(.p-datatable-tbody > tr > td) { vertical-align:top; font-size:13px; min-width:110px; max-width:300px; overflow-wrap:anywhere; }
-.density-compact :deep(.p-datatable-tbody > tr > td), .density-compact :deep(.p-datatable-thead > tr > th) { padding:10px 12px; }
-.density-comfortable :deep(.p-datatable-tbody > tr > td) { padding:18px 14px; }
-:deep(.p-datatable-tbody > tr.row-overdue) { background:color-mix(in srgb, var(--at-overdue) 6%, var(--at-surface)); }
+:deep(.p-datatable-thead > tr > th) { white-space:nowrap; font-size:13px; font-weight:650; background:var(--at-surface-muted); }
+:deep(.p-datatable-tbody > tr > td) { vertical-align:top; font-size:15px; line-height:1.6; min-width:128px; max-width:380px; overflow-wrap:break-word; }
+:deep(.p-datatable-thead > tr > th + th), :deep(.p-datatable-tbody > tr > td + td) { border-left:1px solid color-mix(in srgb, var(--at-border) 65%, transparent); }
+:deep(.p-datatable-tbody > tr > td:nth-child(2)) { min-width:170px; }
+:deep(.p-datatable-tbody > tr > td:nth-child(3)) { min-width:250px; }
+.density-compact :deep(.p-datatable-tbody > tr > td), .density-compact :deep(.p-datatable-thead > tr > th) { padding:16px 20px; }
+.density-comfortable :deep(.p-datatable-tbody > tr > td), .density-comfortable :deep(.p-datatable-thead > tr > th) { padding:22px 24px; }
 :deep(.row-overdue > td:first-child) { box-shadow:inset 3px 0 var(--at-overdue); }
-:deep(.p-datatable-tbody > tr.row-closed) { background:color-mix(in srgb, var(--at-posting-closed) 6%, var(--at-surface)); }
 :deep(.row-closed > td:first-child) { box-shadow:inset 3px 0 var(--at-posting-closed); }
-:deep(.p-datatable-tbody > tr[data-p-index]) { cursor: pointer; }:deep(.p-datatable-tbody > tr[data-p-index]:hover) { background: var(--at-surface-muted); }:deep(.p-datatable-tbody > tr:focus-visible) { outline: 3px solid var(--at-focus); outline-offset: -3px; }
-.company { font-weight:550; }.secondary { display:block; color:var(--at-text-muted); margin-top:4px; font-size:12px; }.date-cell { white-space:nowrap; }.position { font-weight:600; }
-.application-email { display:flex; margin-top:4px; }
-.source-cell :deep(a) { display:block; margin-top:4px; font-size:12px; }.source-cell i { font-size:10px; }
-.status-cell { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
-.empty { padding:24px 12px; margin:0; color:var(--at-text-muted); line-height:1.6; }
+:deep(.p-datatable-tbody > tr[data-p-index]) { cursor:pointer; }
+:deep(.p-datatable-tbody > tr[data-p-index]:hover) { background:var(--at-surface-muted); }
+:deep(.p-datatable-tbody > tr:focus-visible) { outline:3px solid var(--at-focus); outline-offset:-3px; }
+.company { font-weight:650; }
+.secondary { display:block; color:var(--at-text-muted); margin-top:6px; font-size:13px; line-height:1.5; }
+.date-cell { white-space:nowrap; font-size:14px; font-variant-numeric:tabular-nums; }
+.position { font-weight:600; text-decoration-thickness:1px; }
+.application-email { display:flex; margin-top:8px; }
+.source-cell :deep(a) { display:block; margin-top:8px; font-size:14px; }
+.source-cell i { font-size:12px; }
+.status-cell { display:flex; align-items:flex-start; flex-direction:column; gap:8px; }
+.empty { padding:28px 20px; margin:0; color:var(--at-text-muted); line-height:1.7; }
 </style>

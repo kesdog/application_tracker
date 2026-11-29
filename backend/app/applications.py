@@ -62,6 +62,8 @@ def create_application(
     record_audit(session, application.id, "APPLICATION", application.id, "CREATE", new=data.model_dump(), actor_type=actor_type, actor_reference=actor_reference)
     from app.work import schedule_automatic_followup
     schedule_automatic_followup(session, application, settings or Settings(), actor_type=actor_type, actor_reference=actor_reference)
+    from app.recipient_discovery import enqueue_new_application
+    enqueue_new_application(session, application)
     session.commit() if commit else session.flush()
     session.refresh(application)
     application.duplicate_warnings = duplicates
@@ -80,7 +82,7 @@ def list_applications(session: Session, filters: ApplicationFilters | None = Non
             Application.contract_type, Application.source, Application.description, Application.requirements,
             Application.job_url, Application.email_reference, Application.phone_number, Application.contact_email, Application.contact_name,
         )
-        query = query.where(or_(*(func.lower(func.coalesce(column, "")).contains(term, autoescape=True) for column in searchable)))
+        query = query.where(or_(*(func.casefold(func.coalesce(column, "")).contains(term, autoescape=True) for column in searchable)))
     if filters.status:
         query = query.where(Application.status == filters.status)
     if filters.outcome:
@@ -92,7 +94,7 @@ def list_applications(session: Session, filters: ApplicationFilters | None = Non
         (filters.source, Application.source), (filters.remote_policy, Application.remote_policy),
     ):
         if value:
-            query = query.where(func.lower(func.coalesce(column, "")).contains(value.casefold(), autoescape=True))
+            query = query.where(func.casefold(func.coalesce(column, "")).contains(value.casefold(), autoescape=True))
     if filters.date_from:
         query = query.where(Application.date_applied >= filters.date_from)
     if filters.date_to:
@@ -100,7 +102,7 @@ def list_applications(session: Session, filters: ApplicationFilters | None = Non
     if filters.document_filename:
         document_match = select(ApplicationDocument.id).where(
             ApplicationDocument.application_id == Application.id,
-            func.lower(ApplicationDocument.filename).contains(filters.document_filename.casefold(), autoescape=True),
+            func.casefold(ApplicationDocument.filename).contains(filters.document_filename.casefold(), autoescape=True),
         ).exists()
         query = query.where(document_match)
     records = list(session.scalars(query.order_by(Application.date_applied.desc(), Application.id)))

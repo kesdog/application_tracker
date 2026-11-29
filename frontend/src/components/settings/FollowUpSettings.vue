@@ -4,12 +4,14 @@ import { t, messageText, errorText } from '../../i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import TemplateField from '../shared/TemplateField.vue'
-import RecipientPageReports from '../followups/RecipientPageReports.vue'
+import GeneralResume from './GeneralResume.vue'
+import TemplateGenerate from './TemplateGenerate.vue'
 import { getGeneralSettings, saveGeneralSettings, getTemplateVariables, previewTemplate, listApplications, type GeneralSettings, type TemplateVariable, type TemplatePreview, type Application } from '../../api'
 const settings = ref<GeneralSettings | null>(null)
 const variables = ref<TemplateVariable[]>([])
 const applications = ref<Application[]>([])
 const selected = ref('')
+const resumeOpen = ref(false)
 const preview = ref<TemplatePreview | null>(null)
 const busy = ref(false)
 const error = ref('')
@@ -51,6 +53,7 @@ onUnmounted(() => { clearTimeout(previewTimer); previewVersion++; window.removeE
     <form v-if="settings" @submit.prevent="save"><fieldset :disabled="busy"><legend class="sr-only">{{ t("Follow-up defaults") }}</legend>
       <TemplateField v-model="settings.subject_template" :label="t('Default subject template')" :variables="variables" :rows="2" :disabled="busy" />
       <TemplateField v-model="settings.body_template" :label="t('Default message template')" :variables="variables" :rows="9" :disabled="busy" />
+      <TemplateGenerate :subject="settings.subject_template" :body="settings.body_template" :language="settings.language" :tone="settings.tone" :instructions="settings.instructions" @apply="value => { settings!.subject_template = value.subject; settings!.body_template = value.body }" />
       <details><summary>{{ t("Language, signature & instructions") }}</summary>      <div class="grid"><label>{{ t("Signature") }}<textarea v-model="settings.signature" rows="3" maxlength="3000" /></label><div><label>{{ t("Language") }}<input v-model="settings.language" maxlength="80" /></label><label>{{ t("Tone") }}<input v-model="settings.tone" maxlength="120" /></label></div></div>
       <label>{{ t("Default instructions for you or your AI agent") }}<textarea v-model="settings.instructions" rows="3" maxlength="12000" :placeholder="t('For example: keep messages brief and don\'t mention salary.')" /></label><p class="hint">{{ t("Instructions are guidance for manual editing; AI routes receive the same settings.") }}</p>
 </details>
@@ -64,7 +67,7 @@ onUnmounted(() => { clearTimeout(previewTimer); previewVersion++; window.removeE
       <details><summary>{{ t("Message preview") }}</summary><div class="preview"><div class="actions"><label>{{ t("Preview with") }}<select v-model="selected" @change="showPreview"><option value="">{{ t("Sample application") }}</option><option v-for="app in applications" :key="app.id" :value="app.id">{{ app.company }} · {{ app.job_title }}</option></select></label></div><template v-if="preview"><strong>{{ preview.subject.text }}</strong><pre>{{ preview.body.text }}</pre><p v-if="unresolved.length" class="at-message warning">{{ t("Fill or remove these variables on the individual message before marking ready:") }} {{ unresolved.map(v => '{' + v + '}').join(', ') }}</p></template></div>
       </details>
     </fieldset></form>
-    <details><summary>{{ t("Saved recipient research") }}</summary><RecipientPageReports /></details>
+    <details @toggle="resumeOpen = ($event.target as HTMLDetailsElement).open"><summary>{{ t('General CV') }}</summary><GeneralResume v-if="resumeOpen" /></details>
   </section>
 </template>
 

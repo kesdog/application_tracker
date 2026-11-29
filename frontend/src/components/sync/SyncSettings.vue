@@ -63,9 +63,13 @@ onMounted(() => perform(load))
   <section class="sync-panel" aria-labelledby="compact-sync-title">
     <h3 id="compact-sync-title">{{ t("Encrypted compact sync") }}</h3>
     <PhonePairingLink :drive-ready="driveReady" :account-email="accountEmail" @prepared="status = $event" />
-    <p>{{ t("Synchronize application summaries, tasks, interview schedules and follow-up state through your Google account. Documents, notes, contacts, message content and Google credentials stay on their device.") }}</p>
+    <details><summary>{{ t('About encrypted sync') }}</summary>
+      <p>{{ t("Synchronize application summaries, tasks, interview schedules and follow-up state through your Google account. Documents, notes, contacts, message content and Google credentials stay on their device.") }}</p>
+      <p>{{ t('Uploaded changes reach another device when it checks Drive. Pair the independent phone app using your saved recovery export. Compact sync does not replace portable backups; journal deletion is disabled.') }}</p>
+      <p><a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></p>
+    </details>
     <p v-if="!driveReady">{{ t("Connect Google with Drive app data permission to enable sync.") }}</p>
-    <details v-if="status && (!status.initialized || status.recovery_required)"><summary>Advanced setup and recovery</summary>
+    <details v-if="status && (!status.initialized || status.recovery_required)"><summary>{{ t('Advanced setup and recovery') }}</summary>
     <form @submit.prevent="initialize">
       <label>{{ t("Device name") }} <input v-model="label" maxlength="100" required /></label>
       <label>{{ t("Recovery export from an existing device (leave empty to create a workspace)") }}
@@ -83,11 +87,11 @@ onMounted(() => perform(load))
       <p><strong>{{ status.label }}</strong> · {{ status.last_success ? t("Last completed check: {p0}", { p0: formatTimestamp(status.last_success) }) : t("No completed sync yet") }}</p>
       <p v-if="status.running" role="status">{{ t("Sync is running. Local edits remain saved; refresh this status to check progress.") }}</p>
       <p aria-live="polite">{{ status.pending_uploads }} {{ t("waiting to upload ·") }} {{ status.pending_downloads }} {{ t("remote changes awaiting application ·") }} {{ status.conflicts }} {{ t("records need review") }}</p>
-      <p>{{ t("Drive usage:") }} {{ ((status.remote_bytes ?? 0) / 1000000).toFixed(2) }} {{ t("MB ·") }} {{ status.remote_objects ?? 0 }} {{ t("observed files. Overall Google storage quota is unavailable.") }}</p>
+      <details><summary>{{ t('Show sync diagnostics') }}</summary><p>{{ t("Drive usage:") }} {{ ((status.remote_bytes ?? 0) / 1000000).toFixed(2) }} {{ t("MB ·") }} {{ status.remote_objects ?? 0 }} {{ t("observed files. Overall Google storage quota is unavailable.") }}</p></details>
       <p v-if="status.error" role="alert">{{ errorText(String((status.error) ?? '')) }}</p>
-      <p v-for="warning in status.warnings" :key="warning" role="status">{{ warning }}</p>
-      <Button type="button" :disabled="busy || !driveReady || status.recovery_required" @click="run">{{ t("Sync now") }}</Button>
-      <Button type="button" severity="secondary" :disabled="busy" @click="perform(load)">{{ t("Refresh sync status") }}</Button>
+      <p v-for="warning in status.warnings" :key="warning" role="status">{{ messageText(warning) }}</p>
+      <div class="actions"><Button type="button" :disabled="busy || !driveReady || status.recovery_required" @click="run">{{ t("Sync now") }}</Button>
+      <Button type="button" severity="secondary" :disabled="busy" @click="perform(load)">{{ t("Refresh sync status") }}</Button></div>
       <details v-if="status.devices?.length"><summary>{{ t("Devices observed in this workspace") }}</summary>
         <p v-for="device in status.devices" :key="device.device_id">{{ device.device_id }} {{ t("· last seen") }} {{ formatTimestamp(device.last_seen) }}</p>
       </details>
@@ -111,12 +115,11 @@ onMounted(() => perform(load))
       </article>
     </template>
     <p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p>
-    <p>Uploaded changes reach another device when it checks Drive. Pair the independent phone app using your saved recovery export. Compact sync does not replace portable backups; journal deletion is disabled.</p>
-    <p><a href="/phone/" target="_blank" rel="noopener">Open the independent phone app</a></p>
-    <details><summary>Advanced Google compatibility check</summary><PhoneCompatibility :account-email="accountEmail" /></details>
+    <details><summary>{{ t('Advanced Google compatibility check') }}</summary><PhoneCompatibility :account-email="accountEmail" /></details>
   </section>
 </template>
 
 <style scoped>
+.actions { margin-block:20px; }
 .sync-panel{margin-top:24px;padding-top:20px;border-top:1px solid var(--at-border)}p{line-height:1.5}label{display:block;margin:12px 0}input:not([type=checkbox]),textarea,select{display:block;width:100%;max-width:36em;padding:8px;background:var(--at-surface);color:var(--at-text);border:1px solid var(--at-border);border-radius:4px}textarea{overflow-wrap:anywhere}button{margin:4px 8px 4px 0}.conflict,.recovery{padding:16px;margin:16px 0;border:1px solid var(--at-border);border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 </style>

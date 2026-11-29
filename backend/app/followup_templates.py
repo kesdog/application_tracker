@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -72,7 +72,12 @@ def remember_message(session: Session, item: FollowUp, *, activated=False):
         session.add(version)
         session.flush()
     if activated:
-        version.last_used_at = utc_now()
+        latest = session.scalar(select(func.max(FollowUpMessageVersion.last_used_at)).where(
+            FollowUpMessageVersion.followup_id == item.id))
+        # Windows clock ticks can tie across edits. Keep activation order
+        # strict so a language lookup cannot choose an older saved message.
+        now = utc_now()
+        version.last_used_at = max(now, latest + timedelta(microseconds=1)) if latest else now
     return version
 
 

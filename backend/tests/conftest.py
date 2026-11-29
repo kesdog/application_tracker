@@ -20,8 +20,8 @@ def offline_default_recipient_scheduler(monkeypatch):
             # Scheduler tests inject their own deterministic researcher instead.
             await asyncio.Event().wait()
 
-    def initialize(self, engine, settings, researcher=None):
-        original(self, engine, settings, researcher if researcher is not None else OfflineResearch())
+    def initialize(self, engine, settings, researcher=None, mail_provider=None):
+        original(self, engine, settings, researcher if researcher is not None else OfflineResearch(), mail_provider)
 
     monkeypatch.setattr(RecipientScheduler, '__init__', initialize)
 

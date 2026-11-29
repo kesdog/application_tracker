@@ -15,5 +15,5 @@ const color = computed(() => `var(${appearanceVariable(props.action?.tone === 'n
   </div><span v-else :aria-label="t('No upcoming action')">—</span>
 </template>
 <style scoped>
-.next-action { border-left:2px solid v-bind(color); padding-left:8px; min-width:150px; }.next-action strong { font-size:12px; font-weight:600; }.next-action small { display:block; color:var(--at-text-muted); margin-top:4px; font-size:12px; }
+.next-action { border-left:2px solid v-bind(color); padding-left:12px; min-width:150px; line-height:1.6; }.next-action strong { font-size:14px; font-weight:600; }.next-action small { display:block; color:var(--at-text-muted); margin-top:4px; font-size:13px; }
 </style>

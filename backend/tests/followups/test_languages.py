@@ -1,4 +1,5 @@
 from sqlalchemy.orm import Session
+import pytest
 
 from app.models import FollowUp, FollowUpStatus
 from tests.support import save_settings
@@ -114,7 +115,20 @@ def test_per_job_language_uses_localized_builtin_but_keeps_custom_templates(clie
     assert custom['subject'] == 'Custom Engineer' and custom['body'] == 'Custom Alex'
 
 
-def test_switching_languages_keeps_edits_and_restores_the_saved_text_exactly(client):
+@pytest.mark.parametrize('coarse_clock', [False, True])
+def test_switching_languages_keeps_edits_and_restores_the_saved_text_exactly(client, monkeypatch, coarse_clock):
+    if coarse_clock:
+        from datetime import datetime
+        from itertools import count
+        from uuid import UUID
+        from app import followup_templates
+        from app.models import FollowUpMessageVersion
+        frozen = datetime(2026, 11, 26)
+        identities = count(1)
+        monkeypatch.setattr(FollowUpMessageVersion.created_at.default, 'arg', lambda _context: frozen)
+        monkeypatch.setattr(FollowUpMessageVersion.last_used_at.default, 'arg', lambda _context: frozen)
+        monkeypatch.setattr(FollowUpMessageVersion.id.default, 'arg', lambda _context: str(UUID(int=next(identities))))
+        monkeypatch.setattr(followup_templates, 'utc_now', lambda: frozen)
     save_settings(client, signature='Alex')
     app, item = create_application(client)
     path = f"/api/applications/{app['id']}/followups/{item['id']}"

@@ -2,11 +2,12 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app import __version__, activity, agent_auth, agent_context, applications, confirmation_links, confirmation_details, dashboard, integrations, interviews, invalidation, posting_service, posting_review, work
+from app import __version__, activity, agent_auth, agent_context, applications, confirmation_links, confirmation_details, dashboard, documents, integrations, interviews, invalidation, posting_service, posting_review, work
 from app.posting_checker import PostingChecker, render_with_playwright
 from app import agent_idempotency
 from app import followup_ai
 from app import recipient_discovery, recipient_reports
+from app import recipient_investigations, recipient_agent
 from app.agent_schemas import AgentApplicationCreate, AgentApplicationUpdate, AgentListRequest
 from app.contract_types import CONTRACT_OPTIONS
 from app.config import Settings
@@ -18,7 +19,8 @@ import json
 from uuid import UUID, uuid4
 from app.schemas import ApplicationRead
 from app.interview_schemas import InterviewContext, InterviewCreate, InterviewRead, InterviewUpdate
-from app.work_schemas import FollowUpCreate, FollowUpRead, FollowUpUpdate, NoteCreate, NoteRead, TaskCreate, TaskRead, TaskUpdate
+from app.work_schemas import FollowUpCreate, FollowUpRead, FollowUpUpdate, NoteCreate, NoteRead, NoteUpdate, TaskCreate, TaskRead, TaskUpdate
+from app.document_schemas import LibraryDocumentRead
 from app.activity_schemas import TimelineEntryCreate, TimelineEntryUpdate, TimelineEventRead, TimelineRead
 from app.dashboard_schemas import DashboardRead
 
@@ -28,6 +30,10 @@ PERMISSION_FOR = {
     "get_recipient_settings": "read", "update_recipient_settings": "edit",
     "get_recipient_research": "read", "queue_recipient_research": "edit",
     "list_recipient_page_reports": "read", "get_recipient_page_report": "read",
+    'list_recipient_investigations': 'read', 'get_recipient_investigation': 'read',
+    'claim_recipient_investigation': 'edit', 'renew_recipient_investigation': 'edit',
+    'inspect_recipient_source': 'edit', 'search_recipient_sources': 'edit',
+    'read_recipient_application_mail': 'read', 'resolve_recipient_investigation': 'edit',
     "extract_confirmation_details": "read", "get_posting_review": "read", "record_posting_review": "edit",
     "list_applications": "read", "search_applications": "read", "get_application": "read", "get_application_context": "read", "get_tracker_info": "read",
     "find_possible_duplicates": "read", "extract_confirmation_posting_link": "read", "get_application_timeline": "read", "get_upcoming_items": "read",
@@ -37,6 +43,8 @@ PERMISSION_FOR = {
     "draft_followup": "draft", "get_followup_request": "read", "revise_followup": "draft", "report_followup_result": "draft",
     "create_task": "tasks", "complete_task": "tasks", "create_interview": "interviews",
     "update_interview": "interviews",
+    "update_note": "draft", "update_task": "tasks", "update_followup": "draft",
+    "list_library_documents": "read",
 }
 
 def invoke(session, settings, operation, args, **kwargs):
@@ -144,6 +152,36 @@ def _invoke(
         result = recipient_reports.list_reports(session, **query.model_dump())
     elif operation == "get_recipient_page_report":
         result = recipient_reports.get_report(session, args['report_id'], application_id)
+    elif operation == 'list_recipient_investigations':
+        result = recipient_investigations.listing(session, **args)
+    elif operation == 'get_recipient_investigation':
+        result = recipient_investigations.packet(session, args['task_id'])
+    elif operation == 'claim_recipient_investigation':
+        result = recipient_investigations.claim(session, token_fingerprint or 'local-agent',
+            **recipient_investigations.ClaimRequest.model_validate(args).model_dump())
+        if result is None:
+            result = {'available': False}
+        topic = 'recipient.updated'
+    elif operation == 'renew_recipient_investigation':
+        result = recipient_investigations.renew(session,
+            recipient_investigations.LeaseRequest.model_validate(args), token_fingerprint or 'local-agent')
+    elif operation in ('inspect_recipient_source', 'search_recipient_sources', 'read_recipient_application_mail'):
+        tools = recipient_agent.InvestigationTools(session.get_bind(), settings, mail_provider)
+        owner = token_fingerprint or 'local-agent'
+        # Investigation tools own short transactions around their external I/O.
+        session.commit()
+        if operation == 'inspect_recipient_source':
+            import asyncio
+            result = asyncio.run(tools.inspect(recipient_agent.InspectRequest.model_validate(args), owner))
+        elif operation == 'search_recipient_sources':
+            import asyncio
+            result = asyncio.run(tools.search(recipient_agent.SearchRequest.model_validate(args), owner))
+        else:
+            result = tools.mailbox(recipient_investigations.LeaseRequest.model_validate(args), owner)
+    elif operation == 'resolve_recipient_investigation':
+        result = recipient_investigations.resolve(session,
+            recipient_investigations.Resolution.model_validate(args), token_fingerprint or 'local-agent')
+        topic = 'recipient.updated'
     elif operation == "get_tracker_info":
         session.execute(text("SELECT 1"))
         result = {
@@ -226,7 +264,19 @@ def _invoke(
         result = posting_service.check_application_posting(session, application_id, checker, actor_type=ActorType.AGENT).model_dump(mode="json")
         topic = "application.updated"
     elif operation == "get_followup_request":
-        result = work.ai_request(session, application_id, args["followup_id"], settings)
+        selection = followup_ai.TailoringSelection.model_validate({"library_document_ids": args.get("library_document_ids", [])})
+        result = work.ai_request(session, application_id, args["followup_id"], settings, library_document_ids=selection.document_ids)
+    elif operation == "list_library_documents":
+        result = {"items": [LibraryDocumentRead.model_validate(item).model_dump(mode="json") for item in documents.list_library_documents(session)]}
+    elif operation == "update_followup":
+        changes = FollowUpUpdate.model_validate(args["changes"])
+        if changes.expected_revision is None:
+            raise ValueError("expected_revision is required when updating a follow-up")
+        if changes.model_fields_set & {"status", "sent_at"}:
+            raise ValueError("Use mark_followup_sent for sent records; approval remains a human action")
+        item = work.update_followup(session, application_id, args["followup_id"], changes, settings=settings, **actor)
+        result = FollowUpRead.model_validate(item).model_dump(mode="json")
+        topic = "followup.updated"
     elif operation == "revise_followup":
         changes = FollowUpUpdate.model_validate(args["changes"])
         if changes.expected_revision is None:
@@ -243,6 +293,10 @@ def _invoke(
         topic = "followup.updated"
     elif operation == "create_note":
         item = work.create_note(session, application_id, NoteCreate.model_validate(args["note"]), **actor)
+        result = NoteRead.model_validate(item).model_dump(mode="json")
+        topic = "application.updated"
+    elif operation == "update_note":
+        item = work.update_note(session, application_id, args["note_id"], NoteUpdate.model_validate(args["changes"]), **actor)
         result = NoteRead.model_validate(item).model_dump(mode="json")
         topic = "application.updated"
     elif operation == "create_followup":
@@ -265,6 +319,10 @@ def _invoke(
         topic = "task.updated"
     elif operation == "complete_task":
         item = work.update_task(session, application_id, args["task_id"], TaskUpdate(status="COMPLETED"), **actor)
+        result = TaskRead.model_validate(item).model_dump(mode="json")
+        topic = "task.updated"
+    elif operation == "update_task":
+        item = work.update_task(session, application_id, args["task_id"], TaskUpdate.model_validate(args["changes"]), **actor)
         result = TaskRead.model_validate(item).model_dump(mode="json")
         topic = "task.updated"
     elif operation == "create_interview":

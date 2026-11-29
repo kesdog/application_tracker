@@ -3,6 +3,8 @@ import re
 import unicodedata
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
+from app.recipient_sources import source_provenance, vacancy_snapshot, enrich_recruiting_links, source_host
+
 BROKERS = ('rocketreach.co','contactout.com','getprospect.com','leadiq.com','zeliq.com','lusha.com','apollo.io')
 ATS = ('teamtailor.com','greenhouse.io','lever.co','welcometothejungle.com')
 UNSUITABLE_PAGE = re.compile(r'cookie|privacy|confidentialit|mentions-legales|legal-notice|newsroom|brand-center|data-protection|/press(?:/|$)|/login(?:/|$)|/connect(?:/|$)|\.(?:pdf|docx?|xlsx?)$', re.I)
@@ -111,10 +113,11 @@ def adapt_candidate(candidate, *, stale=False):
 
 
 class PublicRecipientResearch:
-    def __init__(self, cache_path, report_store=None):
+    def __init__(self, cache_path, report_store=None, mail_research=None):
         from webtoolbox import Settings, WebToolbox
         from app.recipient_reports import SearchOnlyCache
         self.report_store = report_store
+        self.mail_research = mail_research
         self.web = WebToolbox(Settings(cache_path=cache_path, concurrent_fetches=5,
             per_host_concurrency=1, background_concurrency=5, request_timeout=15))
         self.web.cache = SearchOnlyCache(self.web.cache)
@@ -122,11 +125,42 @@ class PublicRecipientResearch:
     async def close(self):
         await self.web.close(cancel_pending=True)
 
+    async def find_posting(self, context):
+        """Find reviewable individual vacancies, never assert an exact original."""
+        import asyncio
+        source = (context.get('source') or '').upper()
+        domain = {'LINKEDIN': 'linkedin.com', 'INDEED': 'indeed.fr', 'FREEWORK': 'free-work.com'}.get(source)
+        queries = ([f'site:{domain} {{company}} {{title}} {{location}}'] if domain else [])
+        queries.append('{company} {title} {location} emploi candidature')
+        # Shorten query text without weakening the full-title match below.
+        title = re.sub(r'\([^)]{0,24}\)', ' ', context['job_title'])
+        search_title = ' '.join(title.split()[:8])
+        try:
+            result = await asyncio.wait_for(self.web.discover_job(
+                context['company'], context['job_title'], location=context.get('location') or '',
+                contract_type=context.get('contract_type') or '', pages=3, deadline_seconds=20,
+                search_title=search_title, keyword_profile={'job_queries': queries}, max_tokens=10000), timeout=22)
+        except Exception as exc:
+            return {'completion': 'unresolved', 'matches': [], 'error': type(exc).__name__}
+        matches = []
+        for item in result.get('matches', []):
+            match = item.get('match') or {}
+            if match.get('status') != 'likely_match' or match.get('hard_conflicts'):
+                continue
+            url = item.get('posting_url')
+            if not url or not usable_url(url):
+                continue
+            matches.append({k: item.get(k) for k in ('posting_url', 'title', 'company', 'location',
+                'platform', 'posting_status', 'match')})
+        return {'completion': result.get('completion', 'unresolved'), 'matches': matches[:3],
+            'search_attempts': result.get('search_attempts', [])[:6]}
+
     async def discover(self, context):
         import asyncio
         import time
         from webtoolbox import merge_and_rank
         from webtoolbox.contacts import assess_employer
+        from webtoolbox.identity import EmployerContext
         from webtoolbox.frontier import prioritize_contact_links
 
         company = context['company']
@@ -141,44 +175,94 @@ class PublicRecipientResearch:
         deadline = time.monotonic() + 110
         warnings, attempts, pages, raw = [], [], [], []
         incomplete = False
-        search = await self.web.search_with_fallback(company[:160], role=context['job_title'][:200],
-            limit=10, max_attempts=2, deadline_seconds=35, max_tokens=14000, continue_for_contacts=True)
-        attempts.extend(search.get('attempts', []))
-        incomplete = search.get('completion') != 'complete'
-        hits = [h for h in search.get('results', []) if usable_url(h['url']) and matches_company(company, h)]
-        if search.get('completion') != 'unresolved':
-            # Vacancy mirrors often lack contacts. Reserve one broader employer/contact search.
+        posting_search = None
+        discovered_vacancy = None
+        async def search_pages():
+            nonlocal posting_search, discovered_vacancy, incomplete
+            if not vacancy_url:
+                posting_search = await self.find_posting(context)
+                # A similar vacancy is useful research evidence, not proof that it
+                # is the original application; never replace the saved job URL.
+                if len(posting_search['matches']) == 1:
+                    discovered_vacancy = posting_search['matches'][0]['posting_url']
+                incomplete |= bool(posting_search.get('error'))
             try:
-                extra = await asyncio.wait_for(self.web.search(f'{company} official careers contact'[:300],
-                    limit=6, max_tokens=8000), timeout=20)
-                attempts.append({k: extra.get(k) for k in ('provider', 'outcome', 'raw_count', 'usable_count', 'filtered', 'stale')})
-                incomplete |= extra.get('outcome') not in ('results', 'empty') or bool(extra.get('stale'))
-                hits += [h for h in extra.get('results', []) if usable_url(h['url']) and matches_company(company, h)]
+                search = await self.web.search_with_fallback(company[:160], role=context['job_title'][:200],
+                    limit=10, max_attempts=2, deadline_seconds=35, max_tokens=14000, continue_for_contacts=True)
             except Exception as exc:
-                incomplete = True
-                attempts.append({'provider': 'ddgs', 'outcome': 'timeout' if isinstance(exc, TimeoutError) else 'upstream_error',
-                    'error_type': type(exc).__name__, 'raw_count': 0, 'usable_count': 0})
-                warnings.append('Broader employer search failed; retry is available.')
-        for attempt in attempts:
-            if attempt.get('outcome') not in ('results', 'empty'):
-                warnings.append(f"Search provider: {attempt.get('outcome', 'unresolved')}. Results may be incomplete.")
-            if attempt.get('stale'):
-                warnings.append('Search used older cached results after a provider failure.')
-        hits = list({h['url']: h for h in hits}.values())
-        # Company-hosted contact and careers pages take precedence over vacancy mirrors.
-        hits.sort(key=lambda h: (matches_company(company, h) != 'domain_name',
-            -page_priority(h['url'], h.get('title', '')+' '+h.get('snippet', ''))))
-        priorities = {contact_url(h['url']): page_priority(h['url'],h.get('title','')+' '+h.get('snippet','')) for h in hits}
-        pending = list(priorities)
-        if store and application_id:
-            pending += await asyncio.to_thread(store.seeds, application_id)
-        vacancy_url = context.get('job_url')
+                search = {'completion': 'unresolved', 'results': [], 'attempts': [
+                    {'outcome': 'search_error', 'error_type': type(exc).__name__}]}
+            attempts.extend(search.get('attempts', []))
+            incomplete |= search.get('completion') != 'complete'
+            hits = [h for h in search.get('results', []) if usable_url(h['url']) and matches_company(company, h)]
+            if search.get('completion') != 'unresolved':
+                # Vacancy mirrors often lack contacts. Reserve one broader employer/contact search.
+                try:
+                    extra = await asyncio.wait_for(self.web.search(f'{company} official careers contact'[:300],
+                        limit=6, max_tokens=8000), timeout=20)
+                    attempts.append({k: extra.get(k) for k in ('provider', 'outcome', 'raw_count', 'usable_count', 'filtered', 'stale')})
+                    incomplete |= extra.get('outcome') not in ('results', 'empty') or bool(extra.get('stale'))
+                    hits += [h for h in extra.get('results', []) if usable_url(h['url']) and matches_company(company, h)]
+                except Exception as exc:
+                    incomplete = True
+                    attempts.append({'provider': 'ddgs', 'outcome': 'timeout' if isinstance(exc, TimeoutError) else 'upstream_error',
+                        'error_type': type(exc).__name__, 'raw_count': 0, 'usable_count': 0})
+                    warnings.append('Broader employer search failed; retry is available.')
+            for attempt in attempts:
+                if attempt.get('outcome') not in ('results', 'empty'):
+                    warnings.append(f"Search provider: {attempt.get('outcome', 'unresolved')}. Results may be incomplete.")
+                if attempt.get('stale'):
+                    warnings.append('Search used older cached results after a provider failure.')
+            hits = list({h['url']: h for h in hits}.values())
+            # Company-hosted contact and careers pages take precedence over vacancy mirrors.
+            hits.sort(key=lambda h: (matches_company(company, h) != 'domain_name',
+                -page_priority(h['url'], h.get('title', '')+' '+h.get('snippet', ''))))
+            return hits
+        mailbox = {'candidates': [], 'attempts': []}
+        mail_research = getattr(self, 'mail_research', None)
+        if mail_research:
+            mailbox = await asyncio.to_thread(mail_research.discover, context)
+        incomplete |= any(a['outcome'] == 'mailbox_error' for a in mailbox['attempts'])
+        if any(a['outcome'] in ('mailbox_error', 'mailbox_unavailable') for a in mailbox['attempts']):
+            warnings.append('Linked application messages could not all be read. Public evidence was checked separately.')
+        if mailbox.get('review_required'):
+            warnings.append('A linked message contains an application status update. Review it before preparing another follow-up.')
+        raw.extend(mailbox['candidates'])
+        employer_context = (mailbox.get('trail') or {}).get('employer_context')
+        hits = []
+        priorities = {}
+        pending = []
+        vacancy_url = context.get('job_url') or mailbox.get('vacancy_url')
         if vacancy_url and usable_url(vacancy_url):
             vacancy_url = contact_url(vacancy_url)
             priorities[vacancy_url] = 1000
-            pending.insert(0, vacancy_url)
+            pending.append(vacancy_url)
+        employer_url = (mailbox.get('trail') or {}).get('employer_url')
+        if employer_url and usable_url(employer_url):
+            priorities[contact_url(employer_url)] = 900
+            pending.append(contact_url(employer_url))
+        if store and application_id:
+            pending += await asyncio.to_thread(store.seeds, application_id)
+        # A verified application reply is sufficient evidence for manual review.
+        # Never spend the public crawl budget before inspecting that message.
+        if raw or mailbox.get('review_required'):
+            pending = []
+        searched = bool(raw or mailbox.get('review_required'))
         seen = set()
-        while pending and len(seen) < 500:
+        while (pending or not searched) and len(seen) < 500:
+            if not pending and not searched:
+                if time.monotonic() >= deadline:
+                    incomplete = True
+                    warnings.append('Research deadline reached before public page discovery.')
+                    break
+                searched = True
+                hits = await search_pages()
+                priorities.update({contact_url(h['url']): page_priority(h['url'], h.get('title', '')+' '+h.get('snippet', '')) for h in hits})
+                pending = list(priorities.keys()-seen)
+                if not vacancy_url and discovered_vacancy:
+                    vacancy_url = contact_url(discovered_vacancy)
+                    priorities[vacancy_url] = 1000
+                    pending.insert(0, vacancy_url)
             pending = sorted(set(pending)-seen,key=lambda link: (-priorities.get(link,0),link))
             if not pending:
                 break
@@ -193,12 +277,22 @@ class PublicRecipientResearch:
             async def fetch():
                 try:
                     result = await asyncio.wait_for(self.web.crawl(url, recipe=RECIPE, contacts=True,
-                        structured=True, mode='auto', employer=company, include_text=True, refresh=True,
+                        structured=True, mode='static' if url == discovered_vacancy else 'auto', employer=company, include_text=True,
+                        refresh=url != discovered_vacancy or bool(refresh_after),
                         vacancy_url=vacancy_url, max_tokens=14000), timeout=min(18, deadline-time.monotonic()))
+                    result = enrich_recruiting_links(self.web, url, result,
+                        'static' if url == discovered_vacancy else 'auto')
+                    if url == vacancy_url:
+                        try:
+                            result['listing_evidence'] = vacancy_snapshot(self.web, url, result,
+                                'static' if url == discovered_vacancy else 'auto')
+                        except Exception as exc:
+                            result['listing_evidence'] = {'extraction': 'adapter_error', 'error_type': type(exc).__name__}
                     return {**result, 'research_vacancy_url': vacancy_url,
                         'employer_excerpt': employer_excerpt(company, result.get('text', ''))}
                 except Exception as exc:
-                    return {'url': url, 'outcome': 'timeout' if isinstance(exc, TimeoutError) else 'upstream_error'}
+                    return {'url': url, 'outcome': 'timeout' if isinstance(exc, TimeoutError) else 'extraction_error',
+                        'error_type': type(exc).__name__, 'failure_stage': 'page_access_extraction'}
             if store and application_id:
                 try:
                     page, fetched = await asyncio.wait_for(store.page(application_id, url, source_context, fetch,
@@ -221,7 +315,7 @@ class PublicRecipientResearch:
             page = {**page, 'text': page.get('text', page.get('summary', ''))+' '+page.get('employer_excerpt', '')}
             outcome = page.get('outcome', 'results')
             seen.add(contact_url(page['url']))
-            pages.append({**{k: page.get(k) for k in ('url', 'outcome', 'upstream_outcome', 'cached', 'stale', 'truncation', 'rendering_signals')}, 'reused': not fetched})
+            pages.append({**{k: page.get(k) for k in ('url', 'outcome', 'upstream_outcome', 'cached', 'stale', 'truncation', 'rendering_signals', 'error_type', 'failure_stage', 'listing_evidence')}, 'reused': not fetched})
             if outcome != 'results' or page.get('upstream_outcome'):
                 incomplete = True
                 warnings.append(f"{urlsplit(url).hostname}: {outcome}. No access restrictions were bypassed.")
@@ -234,21 +328,45 @@ class PublicRecipientResearch:
             # A snippet alone does not establish which employer the fetched page concerns.
             match = matches_company(company, {'url': page['url'], 'title': page.get('title', ''), 'snippet': page.get('text', '')})
             if not match or not usable_url(page['url']):
+                pages[-1]['employer_identity'] = 'unconfirmed'
                 if outcome == 'results':
                     warnings.append('Skipped a page that did not substantiate the employer match.')
                 continue
+            pages[-1]['employer_identity'] = match
+            listing = page.get('listing_evidence') or {}
+            from app.mailbox_matching import company_identity, role_identity
+            exact_listing = (url == vacancy_url and not discovered_vacancy
+                and company_identity(listing.get('declared_employer') or '') == company_identity(company)
+                and role_identity(listing.get('declared_title') or '') == role_identity(context['job_title']))
+            if exact_listing and listing.get('employer_url') and usable_url(listing['employer_url']):
+                employer_url = contact_url(listing['employer_url'])
+                employer_context = {'company': company, 'domain': source_host(employer_url), 'status': 'confirmed',
+                    'evidence_source': 'saved_exact_vacancy_hiring_organization', 'evidence_url': page['url']}
+                priorities[employer_url] = 900
+                pending.append(employer_url)
             for candidate in page.get('candidates', []):
                 if not fetched and page.get('vacancy_url') != vacancy_url:
                     candidate = {**candidate, 'vacancy_responsibility': 'unknown', 'vacancy_evidence': []}
                 assessed = assess_employer(candidate, company, target_region=context.get('location'),
+                    employer_context=EmployerContext.from_mapping(employer_context) if employer_context else None,
                     source_context={'description': ' '.join((candidate.get('role') or '', page.get('title') or '')),
                         'region': candidate.get('source_region') or '', 'sector': candidate.get('source_sector') or ''})
+                if discovered_vacancy:
+                    # Search matching cannot establish vacancy-instance identity.
+                    assessed = {**assessed, 'vacancy_responsibility': 'unknown', 'vacancy_evidence': []}
                 raw.append({**assessed, 'cache_stale': bool(page.get('stale')),
                     'search_provenance': [h for h in hits if contact_url(h['url']) == url]})
             host = urlsplit(page['url']).hostname
             follow = []
             links = list(page.get('fields', {}).get('contact_links', []))
             links += [link if isinstance(link, str) else link['url'] for link in page.get('contact_links', [])]
+            # Follow the saved vacancy's explicit application destination. An
+            # ATS target is a route to inspect, never proof of employer identity.
+            if url == vacancy_url:
+                for entry in listing.get('application_links', []):
+                    if usable_url(entry.get('url', '')):
+                        priorities[contact_url(entry['url'])] = 800
+                        pending.append(contact_url(entry['url']))
             for link in dict.fromkeys(contact_url(link) for link in links):
                 target = urlsplit(link).hostname
                 same_site = target and host and (target == host or target.endswith('.'+host) or host.endswith('.'+target))
@@ -263,22 +381,49 @@ class PublicRecipientResearch:
             for link in follow:
                 priorities[link] = max(priorities.get(link,0),page_priority(link))
             pending += follow
+            if any(c.get('employer_match', {}).get('state') == 'confirmed'
+                    and c.get('contact_priority', {}).get('outreach_eligible') is True
+                    and not adapt_candidate(c)['requires_review'] for c in raw):
+                pending = []
+                searched = True
+                break  # An employer-linked recruiting channel is ready for review.
         if deferred or set(pending)-seen:
             incomplete = True
             warnings.append(f'{page_limit}-page new-fetch limit or research deadline reached; additional pages remain unchecked. Saved reports will be reused on retry.')
-        ranked = merge_and_rank(raw)
+        ranked = merge_and_rank([c for c in raw if c.get('evidence_source') != 'application_email'])
+        ranked = mailbox['candidates'] + ranked
         # Merge before excluding so contradictory purpose claims cannot become recommendations.
         all_candidates = []
         for candidate in ranked:
             observations = [c for c in raw if c.get('source_url') in candidate.get('source_urls', [])
                 and all(c.get(key) == candidate.get(key) for key in ('name', 'role', 'email'))]
             adapted = adapt_candidate(candidate)
+            if candidate.get('evidence_source') == 'application_email':
+                # The toolbox merges public observations; retain the authoritative
+                # application header provenance on private mailbox suggestions.
+                adapted.update({k: candidate[k] for k in ('evidence_source', 'reply_header') if k in candidate})
+            priority = adapted.get('contact_priority', {})
+            # A domain/name resemblance and a recruiting-sounding local part
+            # cannot establish the hiring employer or the mailbox's purpose.
+            if priority.get('outreach_eligible') is False or adapted['company_match'] != 'confirmed':
+                adapted['requires_review'] = True
+            if discovered_vacancy:
+                adapted['requires_review'] = True
             adapted['search_provenance'] = list({h['url']: h for c in observations for h in c.get('search_provenance', [])}.values())
             all_candidates.append(adapted)
         candidates = [c for c in all_candidates if not c['excluded'] and (c.get('name') or c.get('email'))][:30]
         outcome = 'COMPLETED' if candidates else 'FAILED' if incomplete else 'NO_RESULTS'
         return {'candidates': candidates, 'warnings': list(dict.fromkeys(warnings)), 'outcome': outcome,
+            'posting_search': posting_search,
             'error': 'Research incomplete. Retry or enter a known recipient manually.' if outcome == 'FAILED' else None,
-            'diagnostics': {'search_attempts': attempts, 'pages': pages, 'completion': 'partial' if incomplete else 'complete',
+            'diagnostics': {'employer_trail': mailbox.get('trail'), 'employer_context': employer_context, 'source_provenance': source_provenance(context), 'mailbox': mailbox['attempts'], 'search_attempts': attempts, 'pages': pages, 'completion': 'partial' if incomplete else 'complete',
                 'page_limit': page_limit, 'fetched_pages': fetched_count, 'reused_pages': reused_count,
-                'excluded_candidates': [c for c in all_candidates if c['excluded']]}}
+                'excluded_candidates': [c for c in all_candidates if c['excluded']],
+                'stages': {
+                    'employer_identity': {'unconfirmed_pages': sum(p.get('employer_identity') == 'unconfirmed' for p in pages)},
+                    'page_discovery': {'outcomes': [a.get('outcome', 'unknown') for a in attempts]},
+                    'page_access_extraction': {'outcomes': [p.get('outcome', 'results') for p in pages],
+                        'errors': [p['error_type'] for p in pages if p.get('error_type')]},
+                    'contact_purpose': {'verified': sum(bool(c.get('contact_priority', {}).get('outreach_eligible')) and c['company_match'] == 'confirmed' and not c['requires_review'] for c in candidates),
+                        'unverified': sum(c['requires_review'] or not c.get('contact_priority', {}).get('outreach_eligible') for c in candidates)},
+                }}}

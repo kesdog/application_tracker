@@ -16,6 +16,43 @@ CONTEXT = {'company': 'Example', 'job_title': 'Engineer', 'job_url': None, 'loca
 URL = 'https://example.com/contact'
 
 
+async def test_successful_toolbox_crawl_clears_failure_through_search_only_cache(tmp_path, monkeypatch):
+    researcher = PublicRecipientResearch(tmp_path / 'search.sqlite3')
+    calls = []
+
+    async def validate(url):
+        return url
+
+    async def fetch(url):
+        calls.append(url)
+        return '<title>Example careers</title><p>Recruitment: jobs@example.com</p>', url
+
+    monkeypatch.setattr(researcher.web, '_validate', validate)
+    monkeypatch.setattr(researcher.web, '_static_fetch', fetch)
+    try:
+        from webtoolbox.core import _key
+        failure_key = _key('page-failure-v1', URL, 'auto')
+        researcher.web.cache.set(failure_key, {'outcome': 'access_blocked', 'http_status': 403}, 60)
+        result = await researcher.web.crawl(URL, contacts=True, structured=True, include_text=True, refresh=True, mode='auto')
+        assert result['outcome'] == 'results'
+        assert researcher.web.cache.get(failure_key) is None
+        assert result['candidates'][0]['email'] == 'jobs@example.com'
+        await researcher.web.crawl(URL, contacts=True, structured=True, mode='auto')
+        assert calls == [URL]
+        adapter = researcher.web.cache
+        adapter.set('page:temporary', {'html': 'private'}, 60)
+        adapter.set('page-failure-v1:temporary', {'outcome': 'blocked'}, 60)
+        adapter.delete('page:temporary')
+        adapter.delete('page-failure-v1:temporary')
+        adapter.delete('page:missing')
+        assert adapter.get('page:temporary', allow_stale=True) is None
+        assert adapter.get('page-failure-v1:temporary') is None
+        with sqlite3.connect(tmp_path / 'search.sqlite3') as db:
+            assert not db.execute("SELECT 1 FROM cache WHERE value LIKE '%private%' OR cache_key LIKE 'page:%'").fetchall()
+    finally:
+        await researcher.close()
+
+
 def new_application(client):
     return client.post('/api/applications', json={**{k: CONTEXT[k] for k in ('company', 'job_title')},
         'date_applied': '2026-10-01', 'email_reference': 'test-message'}).json()['id']

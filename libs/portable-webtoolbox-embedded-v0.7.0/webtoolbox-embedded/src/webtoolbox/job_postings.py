@@ -70,7 +70,7 @@ def platform_of(url: str) -> str:
     host = (urlsplit(url).hostname or "").casefold().removeprefix("www.")
     if _is_host(host, "linkedin.com"):
         return "linkedin"
-    if _is_host(host, "indeed.com") or _is_host(host, "indeedjobs.com"):
+    if any(_is_host(host, domain) for domain in ("indeed.com", "indeed.fr", "indeed.co.uk", "indeed.de", "indeedjobs.com")):
         return "indeed"
     if _is_host(host, "free-work.com"):
         return "freework"
@@ -109,7 +109,9 @@ def job_route(url: str) -> dict[str, str]:
             return {"kind": "specific", "reason": "linkedin_job_id"}
         return {"kind": "non_job", "reason": "linkedin_non_posting"}
     if platform == "indeed":
-        if parse_qs(p.query).get("jk") or re.search(r"(?:^|/)(?:viewjob|rc/clk)(?:/|$)", path):
+        keys = parse_qs(p.query).get("jk", [])
+        if (re.search(r"(?:^|/)(?:viewjob|rc/clk)(?:/|$)", path)
+                and len(keys) == 1 and re.fullmatch(r"[A-Za-z0-9]{8,32}", keys[0])):
             return {"kind": "specific", "reason": "indeed_job_key"}
         return {"kind": "non_job", "reason": "indeed_non_posting"}
     if platform == "freework":

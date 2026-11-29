@@ -2,10 +2,12 @@
 import { afterEach, expect, it } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import EmailReference from '../../src/EmailReference.vue'
+import { setLocale } from '../../src/i18n'
 
 enableAutoUnmount(afterEach)
+afterEach(() => setLocale('en'))
 
-it('opens distinct messages separately and labels search fallbacks honestly', () => {
+it('opens distinct messages separately and labels search fallbacks in both languages', async () => {
   const wrapper = mount(EmailReference, { props: {
     reference: 'https://mail.google.com/mail/?authuser=owner%40example.com#all/abc123\nApplication subject\njavascript:alert(1)',
     context: 'Engineer at Example',
@@ -15,6 +17,9 @@ it('opens distinct messages separately and labels search fallbacks honestly', ()
   expect(links[0].attributes('aria-label')).toBe('Open email 1 for Engineer at Example (opens in a new tab)')
   expect(links.every(link => link.attributes('target') === '_blank' && link.attributes('rel') === 'noopener noreferrer')).toBe(true)
   expect(wrapper.find('a[href^="javascript:"]').exists()).toBe(false)
+  setLocale('fr')
+  await wrapper.vm.$nextTick()
+  expect(links[1].attributes('aria-label')).toBe("Trouver un e-mail 2 pour Engineer at Example (s'ouvre dans un nouvel onglet)")
 })
 
 it('uses only the primary direct message in a compact list', () => {

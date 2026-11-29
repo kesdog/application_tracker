@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t, errorText, messageText } from '../../i18n'
 import { onBeforeUnmount, ref } from 'vue'
 import { GoogleAuthorization, loadGoogleOAuth } from '../../phone/core/auth'
 import { GoogleDriveTransport } from '../../phone/core/drive'
@@ -40,15 +41,15 @@ async function verify(resumeExisting = false) {
 onBeforeUnmount(() => { attempt++; active?.clear(); active = undefined })
 </script>
 <template>
-  <details class="phone-check" @toggle="opened"><summary>Verify the phone Google client</summary>
-    <p>Use a separate Web OAuth client in the desktop client’s Google Cloud project. Add this page’s origin to its allowed JavaScript origins, then authorize the same Google account. Both clients need Drive app-data permission.</p>
-    <form @submit.prevent="verify()"><label>Phone Web OAuth public client ID <input v-model="clientId" :disabled="busy" required autocomplete="off" spellcheck="false" /></label><button :disabled="busy || !ready || !clientId.trim()">{{ preparing ? 'Preparing Google sign-in…' : busy ? 'Checking live Google access…' : 'Connect phone client and verify both directions' }}</button><button v-if="busy && stage.startsWith('Waiting')" type="button" @click="cancel">Cancel sign-in</button></form>
-    <p v-if="busy" role="status">{{ stage }}</p>
-    <button v-if="!ready && error" type="button" :disabled="preparing" @click="prepare">Retry Google setup</button>
-    <p>Only empty encrypted test batches are exchanged. Workspace data, recovery exports and desktop tokens are not transferred.</p>
-    <p v-if="notice" role="status">{{ notice }}</p><p v-if="error" role="alert">{{ error }}</p>
-    <button v-if="ready && !busy && clientId.trim()" type="button" @click="verify(true)">Use existing Google sign-in</button>
-    <a href="/phone/" target="_blank" rel="noopener">Open the independent phone app</a>
+  <details class="phone-check" @toggle="opened"><summary>{{ t('Verify the phone Google client') }}</summary>
+    <p>{{ t('Use a separate Web OAuth client in the desktop client’s Google Cloud project. Add this page’s origin to its allowed JavaScript origins, then authorize the same Google account. Both clients need Drive app-data permission.') }}</p>
+    <form @submit.prevent="verify()"><label>{{ t('Phone Web OAuth public client ID') }} <input v-model="clientId" :disabled="busy" required autocomplete="off" spellcheck="false" /></label><div class="actions"><button :disabled="busy || !ready || !clientId.trim()">{{ preparing ? t('Preparing Google sign-in…') : busy ? t('Checking live Google access…') : t('Connect phone client and verify both directions') }}</button><button v-if="busy && stage.startsWith('Waiting')" type="button" @click="cancel">{{ t('Cancel sign-in') }}</button></div></form>
+    <p v-if="busy" role="status">{{ messageText(stage) }}</p>
+    <button v-if="!ready && error" type="button" :disabled="preparing" @click="prepare">{{ t('Retry Google setup') }}</button>
+    <p>{{ t('Only empty encrypted test batches are exchanged. Workspace data, recovery exports and desktop tokens are not transferred.') }}</p>
+    <p v-if="notice" role="status">{{ messageText(notice) }}</p><p v-if="error" role="alert">{{ errorText(error) }}</p>
+    <div class="actions"><button v-if="ready && !busy && clientId.trim()" type="button" @click="verify(true)">{{ t('Use existing Google sign-in') }}</button>
+    <a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></div>
   </details>
 </template>
-<style scoped>.phone-check{margin:16px 0}p{line-height:1.6}label{display:block}input{display:block;box-sizing:border-box;width:100%;max-width:38em;padding:10px;margin:8px 0}button{padding:10px;min-height:44px;margin-right:8px}</style>
+<style scoped>.phone-check{margin:16px 0}p{line-height:1.6}label{display:block}input{display:block;box-sizing:border-box;width:100%;max-width:38em;padding:10px;margin:8px 0;border:1px solid var(--at-border);border-radius:6px}button{padding:10px;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}.actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-block:20px}a{overflow-wrap:anywhere;min-height:44px;display:inline-flex;align-items:center}</style>

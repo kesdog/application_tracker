@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.models import ExternalConnection, utc_now
 from app.authorized_api import AuthorizedApiClient, AuthorizedRequestError, TokenLease
+from app.google_identity import ISSUER, verify_identity
+from app.session_manager import InactivityPolicy
 
 SCOPES = {
     'drive': 'https://www.googleapis.com/auth/drive.appdata',
@@ -25,7 +27,6 @@ SCOPES = {
 }
 COOKIE = 'tracker-google-link'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
-ISSUER = 'https://accounts.google.com'
 
 
 class CallbackLogFilter(logging.Filter):
@@ -124,19 +125,6 @@ class NativeSecretStore:
             raise GoogleConnectionError('Unable to remove Google credentials from the OS store. Unlock it and disconnect again.') from None
 
 
-def verify_identity(encoded, audience):
-    from google.auth.transport.requests import Request
-    from google.oauth2.id_token import verify_oauth2_token
-    request = Request()
-    def bounded_request(*args, **kwargs):
-        kwargs['timeout'] = 10
-        return request(*args, **kwargs)
-    try:
-        return verify_oauth2_token(encoded, bounded_request, audience=audience)
-    except Exception:
-        raise GoogleConnectionError('Google identity verification failed. Start a new connection.') from None
-
-
 class GoogleConnection:
     def __init__(self, engine, settings, *, store=None, transport=None, verifier=None):
         self.engine, self.settings = engine, settings
@@ -145,7 +133,8 @@ class GoogleConnection:
             store = EncryptedFileSecretStore(settings.app_data_dir, settings.app_credential_key_file)
         self.store = store or NativeSecretStore(settings.app_data_dir)
         self.transport = transport
-        self.verifier = verifier or verify_identity
+        self.verifier = verifier or (lambda encoded, audience: verify_identity(encoded, audience, request=self._http))
+        self.inactivity = InactivityPolicy(clock=utc_now)
         from app.google_login import GoogleLoginManager
         self.login = GoogleLoginManager(self)
         from app.google_client_setup import GoogleClientSetup
@@ -164,14 +153,24 @@ class GoogleConnection:
             raise GoogleConnectionError('Google could not be reached. Check your connection; retry reads, but reconcile any uncertain mailbox draft before retrying.') from None
 
     def status(self):
+        # Status is also read while callers own a workspace write transaction.
+        # Report expiry without taking a second write lock; token acquisition
+        # and human activity persist it atomically before allowing access.
         with Session(self.engine) as session:
             item = session.get(ExternalConnection, 1)
-            result = {'configured': self.configured, 'status': item.status if item else 'DISCONNECTED',
+            status = 'RECONNECT_REQUIRED' if self._idle(item) else item.status if item else 'DISCONNECTED'
+            result = {'configured': self.configured, 'status': status,
                       'email': item.email if item else None, 'capabilities': {key: False for key in SCOPES},
+                      # Keep consent choices separate from currently usable access.
+                      'reconnect_capabilities': [key for key, scope in SCOPES.items() if item and (key in item.requested_capabilities or scope in item.scopes)],
                       'updated_at': item.updated_at.isoformat() + 'Z' if item else None,
                       'verified_at': item.verified_at.isoformat() + 'Z' if item and item.verified_at else None,
                       'message': None}
-            if item and item.status in {'CONNECTED', 'PARTIAL'}:
+            if item and status == 'RECONNECT_REQUIRED':
+                result['message'] = 'Google authorization was revoked or expired. Reconnect Google; local tracking and the agent token still work.'
+                if item.last_used_at and self.inactivity.expired(item.last_used_at):
+                    result['message'] = 'Google needs a new sign-in after two weeks without using this app. Reconnect Google in Settings.'
+            if item and status in {'CONNECTED', 'PARTIAL'}:
                 try:
                     if not item.secret_reference or not self.store.get(item.secret_reference):
                         raise GoogleConnectionError('Google credentials are missing. Reconnect Google on this computer.')
@@ -179,6 +178,26 @@ class GoogleConnection:
                 except GoogleConnectionError as exc:
                     result['status'], result['message'] = 'CREDENTIALS_UNAVAILABLE', str(exc)
             return result
+
+    def _idle(self, item):
+        return bool(item and item.status in {'CONNECTED', 'PARTIAL'}
+                    and self.inactivity.expired(item.last_used_at or item.updated_at))
+
+    def _expire_idle(self, item):
+        if self._idle(item):
+            item.status, item.updated_at = 'RECONNECT_REQUIRED', utc_now()
+            item.generation += 1
+            return True
+        return False
+
+    def record_human_activity(self):
+        """Foreground workspace use only; workers and status polling cannot renew."""
+        with Session(self.engine) as session:
+            session.execute(text('BEGIN IMMEDIATE'))
+            item = session.get(ExternalConnection, 1)
+            if not self._expire_idle(item) and item and item.status in {'CONNECTED', 'PARTIAL'}:
+                item.last_used_at = utc_now()
+            session.commit()
 
     def start(self, capabilities, binding, owner):
         return self.login.start(capabilities, binding, owner)
@@ -191,12 +210,15 @@ class GoogleConnection:
             session.execute(text('BEGIN IMMEDIATE'))
             item = session.get(ExternalConnection, 1)
             if not item:
+                session.rollback()
                 return self.status()
             self.store.delete(item.secret_reference)
             item.secret_reference, item.subject, item.issuer, item.email = None, None, None, None
             item.status, item.scopes = 'DISCONNECTED', []
+            item.requested_capabilities = []
             item.generation += 1
             item.updated_at, item.verified_at = utc_now(), None
+            item.last_used_at = None
             session.commit()
         self.login.sessions.clear()
         return self.status()
@@ -206,6 +228,8 @@ class GoogleConnection:
         with Session(self.engine) as session:
             session.execute(text('BEGIN IMMEDIATE'))
             item = session.get(ExternalConnection, 1)
+            if self._expire_idle(item):
+                session.commit()
             if (not item or item.status not in {'CONNECTED', 'PARTIAL'}
                     or SCOPES[capability] not in item.scopes or not item.secret_reference):
                 raise GoogleConnectionError('This Google capability is disconnected or needs reauthorization in Settings.')
@@ -230,7 +254,12 @@ class GoogleConnection:
                 if value.get('refresh_token'):
                     secret['refresh_token'] = value['refresh_token']
                 if 'scope' in value:
-                    item.scopes = sorted(set(item.scopes) & set(value['scope'].split()))
+                    if not item.requested_capabilities:
+                        item.requested_capabilities = [key for key, scope in SCOPES.items() if scope in item.scopes]
+                    scopes = sorted(set(item.scopes) & set(value['scope'].split()))
+                    if set(scopes) != set(item.scopes):
+                        item.status = 'PARTIAL'
+                    item.scopes = scopes
                 self.store.put(item.secret_reference, secret)
             session.commit()
             if SCOPES[capability] not in item.scopes:
@@ -246,6 +275,8 @@ class GoogleConnection:
                     if error.status == 401:
                         item.status = 'RECONNECT_REQUIRED'
                     else:
+                        if not item.requested_capabilities:
+                            item.requested_capabilities = [key for key, scope in SCOPES.items() if scope in item.scopes]
                         item.scopes = [scope for scope in item.scopes if scope != SCOPES[capability]]
                         item.status = 'PARTIAL'
                     item.updated_at = utc_now()
@@ -295,10 +326,31 @@ class GoogleMailProvider:
         account = urlencode({'authuser': self.connection.status()['email'] or ''})
         return 'https://mail.google.com/mail/?' + account + '#all/' + value.message_id
 
-    def application_messages(self, page_token=None, *, after=None, before=None):
-        # Fixed query: read application evidence, never mutate mailbox labels or messages.
-        from app.mail_scanners.languages import search_terms
-        params = {'q': '-in:spam -in:trash -in:drafts {' + ' '.join(search_terms()) + '}',
+    def application_messages(self, page_token=None, *, after=None, before=None,
+                             include_senders=(), exclude_senders=(), publicity=False):
+        from app.mail_filters import sender_address
+        from app.mail_scanners.languages import PUBLICITY_SEARCH, search_terms
+
+        included = [f'from:{address}' for value in include_senders if (address := sender_address(value))]
+        excluded = [f'-from:{address}' for value in exclude_senders if (address := sender_address(value))]
+        query = ['-in:spam', '-in:trash', '-in:drafts', *excluded]
+        if (include_senders or publicity) and not included:
+            return {}
+        if included:
+            query.append('{' + ' '.join(included) + '}')
+        if publicity or not included:
+            query.append('{' + ' '.join(PUBLICITY_SEARCH if publicity else search_terms()) + '}')
+        return self._application_search(' '.join(query), page_token, after=after, before=before)
+
+    def related_messages(self, query, page_token=None, *, after, before, exclude_senders=()):
+        from app.mail_filters import sender_address
+        excluded = [f'-from:{address}' for value in exclude_senders if (address := sender_address(value))]
+        # Company/role queries cover Sent too, independently of subject wording.
+        return self._application_search(' '.join(['-in:spam', '-in:trash', '-in:drafts', *excluded, query]),
+                                        page_token, after=after, before=before)
+
+    def _application_search(self, query, page_token=None, *, after=None, before=None):
+        params = {'q': query,
                   'maxResults': 500, 'fields': 'messages(id,threadId),nextPageToken,resultSizeEstimate'}
         if after is not None:
             params['q'] += f' after:{int(after)}'
@@ -318,10 +370,39 @@ class GoogleMailProvider:
             raise GoogleConnectionError('Gmail returned an unreadable search result. Try again; completed imports are saved.', kind='unavailable') from None
         return value
 
+    def application_sender(self, message_id):
+        from app.mail_filters import sender_address
+
+        data = MailLookup(message_id=message_id)
+        result = self.connection.api('gmail_read', 'GET', f'gmail/v1/users/me/messages/{data.message_id}',
+            params={'format': 'metadata', 'metadataHeaders': 'From', 'fields': 'payload(headers)'}).json()
+        headers = result.get('payload', {}).get('headers', [])
+        return next((sender_address(item['value']) for item in headers if item['name'].lower() == 'from'), '')
+
+    def sent_followup_messages(self, page_token=None, *, after, before):
+        from app.mailbox_sent import SUBJECT_TERMS
+        params = {'q': f'in:sent -in:trash -in:spam -in:drafts {SUBJECT_TERMS} after:{int(after)} before:{int(before)}',
+                  'maxResults': 500, 'fields': 'messages(id,threadId),nextPageToken'}
+        if page_token:
+            params['pageToken'] = page_token
+        response = self.connection.api('gmail_read', 'GET', 'gmail/v1/users/me/messages', params=params)
+        return {} if response.status_code == 204 else response.json()
+
+    def can_read_messages(self):
+        return self.connection.status()['capabilities']['gmail_read']
+
+    def application_message_metadata(self, message_id):
+        data = MailLookup(message_id=message_id)
+        value = self.connection.api('gmail_read', 'GET', f'gmail/v1/users/me/messages/{data.message_id}',
+            params={'format': 'metadata', 'fields': 'id,internalDate,payload(headers)',
+                    'metadataHeaders': ['Date', 'From', 'Reply-To', 'Subject', 'Auto-Submitted']}).json()
+        return {'id': value['id'], 'internal_date': value.get('internalDate'),
+                'headers': value.get('payload', {}).get('headers', [])}
+
     def application_message(self, message_id):
         data = MailLookup(message_id=message_id)
         value = self.connection.api('gmail_read', 'GET', f'gmail/v1/users/me/messages/{data.message_id}',
-            params={'format': 'full', 'fields': 'id,threadId,internalDate,payload(mimeType,headers,body,parts)'}).json()
+            params={'format': 'full', 'fields': 'id,threadId,labelIds,internalDate,payload(mimeType,headers,body,parts)'}).json()
         # Bounded MIME body, no attachments or instruction execution. HTML is parsed locally.
         def content(part, depth=0):
             if depth > 12 or part.get('filename'):
@@ -336,8 +417,14 @@ class GoogleMailProvider:
                     return decoded[:120000]
                 except (ValueError, TypeError):
                     return ''
-            return ''.join(content(child, depth + 1) for child in part.get('parts', [])[:30])[:120000]
-        return {'id': value['id'], 'thread_id': value.get('threadId', ''), 'internal_date': value.get('internalDate'),
+            parts = part.get('parts', [])[:30]
+            if part.get('mimeType') == 'multipart/alternative':
+                # Prefer the HTML rendering for layout and posting links. The
+                # plain variant is the same message and can duplicate evidence.
+                parts = sorted(parts, key=lambda child: child.get('mimeType') not in ('text/html', 'multipart/related'))
+                return next((body for child in parts if (body := content(child, depth + 1))), '')
+            return ''.join(content(child, depth + 1) for child in parts)[:120000]
+        return {'id': value['id'], 'thread_id': value.get('threadId', ''), 'labels': value.get('labelIds', []), 'internal_date': value.get('internalDate'),
                 'headers': value.get('payload', {}).get('headers', []), 'content': content(value.get('payload', {}))}
 
     def search(self, query, limit=10):

@@ -76,35 +76,74 @@ onMounted(load)
 
 <template>
   <section class="panel" :aria-label="t('Documents')">
-    <div v-if="documents.length" class="section-heading"><h3 id="documents-title">{{ t("Documents") }}</h3><span>{{ documents.length }}</span></div>
-    <details><summary>{{ t("Attach CV or cover letter") }}</summary>
+    <div class="section-heading"><h3>{{ t('Application documents') }}</h3><span v-if="!loading" class="file-count">{{ documents.length }}</span></div>
+    <details class="attach-panel"><summary><i class="pi pi-paperclip" aria-hidden="true" /> {{ t("Attach CV or cover letter") }}</summary>
     <form class="document-form" @submit.prevent="submit">
       <fieldset :disabled="saving">
         <div class="grid">
           <label>{{ t("Document type") }}<Select class="at-form-control" :aria-label="t('Document type')" v-model="form.document_type" :disabled="saving" :options="[{ value: 'CV', label: 'CV' }, { value: 'COVER_LETTER', get label() { return t('Cover letter') } }]" option-label="label" option-value="value" option-disabled="disabled" /></label>
           <label>{{ t("Upload file") }}<input ref="fileInput" type="file" @change="chooseFile" /></label>
-          <label>{{ t("Reference filename") }}<InputText class="at-form-control" v-model="form.filename" maxlength="500" :placeholder="t('cv-product-engineer.pdf')" /></label>
-          <label>{{ t("External or local reference") }}<InputText class="at-form-control" v-model="form.external_reference" maxlength="2048" :placeholder="t('https://… or C:\\Documents\\…')" @input="useReference" /></label>
         </div>
-        <p class="hint">{{ t("Choose a file, or enter a reference and its filename. Files are copied into this tracker's data directory.") }}</p>
+        <div class="reference-fields">
+          <p class="hint"><i class="pi pi-link" aria-hidden="true" /> {{ t('Or save a reference to a document elsewhere.') }}</p>
+          <div class="grid">
+            <label>{{ t("Reference filename") }}<InputText class="at-form-control" v-model="form.filename" maxlength="500" :placeholder="t('cv-product-engineer.pdf')" /></label>
+            <label>{{ t("External or local reference") }}<InputText class="at-form-control" v-model="form.external_reference" maxlength="2048" :placeholder="t('https://… or C:\\Documents\\…')" @input="useReference" /></label>
+          </div>
+        </div>
       </fieldset>
-      <Button class="primary" type="submit" :disabled="saving">{{ saving ? t("Attaching…") : t("Attach document") }}</Button>
+      <Button class="primary" type="submit" icon="pi pi-paperclip" :disabled="saving" :loading="saving" :label="saving ? t('Attaching…') : t('Attach document')" />
     </form>
     </details>
     <p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p><p v-if="success" class="at-message success" role="status">{{ success }}</p>
     <p v-if="loading && !documents.length" class="empty" role="status">{{ t("Loading documents…") }}</p>
+    <div v-else-if="!documents.length && !error" class="empty"><i class="pi pi-folder-open" aria-hidden="true" /><p>{{ t('No documents attached to this application yet.') }}</p></div>
     <ul v-if="documents.length" class="document-list">
       <li v-for="document in documents" :key="document.id">
-        <span class="document-type">{{ document.type === 'CV' ? 'CV' : t("Cover letter") }}</span>
-        <div><strong>{{ document.filename }}</strong><p v-if="document.storage_path"><a :href="documentContentUrl(applicationId, document.id)">{{ t("Download uploaded file") }}</a></p><p v-else-if="isWebReference(document.external_reference)"><a :href="document.external_reference!" target="_blank" rel="noopener noreferrer">{{ t("Open reference ↗") }}</a></p><p v-else>{{ document.external_reference }}</p></div>
+        <i :class="['pi', document.type === 'CV' ? 'pi-id-card' : 'pi-envelope', 'document-icon']" aria-hidden="true" />
+        <div class="file-details">
+          <strong>{{ document.filename }}</strong>
+          <p>{{ document.type === 'CV' ? 'CV' : t('Cover letter') }} · {{ document.storage_path ? t('Uploaded file') : isWebReference(document.external_reference) ? t('Web reference') : t('Local reference') }}</p>
+          <p v-if="!document.storage_path && !isWebReference(document.external_reference)">{{ document.external_reference }}</p>
+        </div>
+        <div v-if="document.storage_path || isWebReference(document.external_reference)" class="file-actions">
+          <a v-if="document.storage_path" :href="documentContentUrl(applicationId, document.id)" :aria-label="t('Download {p0}', { p0: document.filename })"><i class="pi pi-download" aria-hidden="true" />{{ t('Download') }}</a>
+          <a v-else :href="document.external_reference!" target="_blank" rel="noopener noreferrer"><i class="pi pi-external-link" aria-hidden="true" />{{ t('Open reference') }}</a>
+        </div>
       </li>
     </ul>
   </section>
 </template>
 
 <style scoped>
-@layer legacy {
-summary { cursor:pointer; color:var(--at-link); font-size:14px; font-weight:600; }
-.panel { background: var(--at-surface); border: 1px solid var(--at-border); border-radius: 8px; padding: 24px; margin: 20px 0; }.section-heading { display: flex; justify-content: space-between; gap: 16px; }.section-heading h3 { margin-bottom: 5px; }.section-heading p, .section-heading span, .hint, .empty { color: var(--at-text-muted); font-size: 13px; }.document-form { border-top: 1px solid var(--at-border); margin-top: 18px; padding-top: 18px; }fieldset { border: 0; padding: 0; margin: 0 0 14px; }.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }label { font-size: 14px; font-weight: 600; }input, select { display: block; width: 100%; min-width: 0; margin-top: 7px; padding: 10px; border: 1px solid var(--at-border); border-radius: 5px; font: inherit; font-weight: 400; background: var(--at-surface); color: var(--at-text); }.primary { background: var(--at-primary); border-color: var(--at-primary); color:var(--at-primary-contrast); }.success { color: var(--at-successful); font-size: 14px; }.document-list { list-style: none; padding: 0; margin: 20px 0 0; }.document-list li { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 14px; border-top: 1px solid var(--at-border); padding: 14px 0; }.document-list p { margin: 5px 0 0; color: var(--at-text-muted); overflow-wrap: anywhere; }.document-type { align-self: start; background: color-mix(in srgb, var(--at-submitted) 10%, var(--at-surface)); color: var(--at-submitted); border-radius: 4px; padding: 5px 7px; font-size: 11px; font-weight: 700; text-align: center; }a { color: var(--at-link); text-underline-offset: 3px; }@media (max-width: 600px) { .grid { grid-template-columns: 1fr; }.panel { padding: 18px; }.document-list li { grid-template-columns: 1fr; }.document-type { justify-self: start; } }
+.panel { background:var(--at-surface); border:1px solid var(--at-border); border-radius:8px; padding:20px; margin:0 0 16px; }
+.section-heading { display:flex; align-items:center; gap:10px; }
+.file-count { border-radius:999px; padding:2px 8px; background:var(--at-surface-muted); color:var(--at-text-muted); font-size:.8125rem; }
+.attach-panel { margin-block:12px 4px; }
+summary { width:fit-content; max-width:100%; cursor:pointer; border-radius:6px; padding:10px 12px; background:var(--at-surface-muted); color:var(--at-text); font-size:.875rem; font-weight:600; }
+summary i { margin-inline:4px; color:var(--at-primary); }
+.document-form { margin-top:10px; padding:12px; border:1px solid var(--at-border); border-radius:6px; }
+fieldset { border:0; padding:0; margin:0 0 14px; min-width:0; }
+.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.reference-fields { border-top:1px solid var(--at-border); margin-top:12px; }
+label { min-width:0; font-size:.875rem; font-weight:600; }
+input[type=file] { display:block; width:100%; min-width:0; margin-top:7px; padding:8px; border:1px solid var(--at-border); border-radius:6px; font:inherit; font-weight:400; }
+.hint, .empty, .file-details p { color:var(--at-text-muted); font-size:.875rem; line-height:1.5; }
+.empty { display:flex; align-items:center; gap:10px; border:1px dashed var(--at-border); border-radius:6px; padding:12px; margin:12px 0 0; }
+.empty p { margin:0; }
+.document-list { list-style:none; padding:0; margin:12px 0 0; }
+.document-list li { display:grid; grid-template-columns:36px minmax(0,1fr) auto; align-items:start; gap:12px; border-top:1px solid var(--at-border); padding:14px 0; }
+.document-list li:last-child { padding-bottom:0; }
+.document-icon { display:grid; place-items:center; width:36px; height:36px; border-radius:6px; background:var(--at-surface-muted); color:var(--at-primary); }
+.file-details { min-width:0; overflow-wrap:anywhere; }
+.file-details strong { line-height:1.45; }
+.file-details p { margin:4px 0 0; }
+.file-actions a { display:inline-flex; align-items:center; gap:6px; min-height:40px; padding:6px 8px; font-size:.875rem; }
+@media (max-width:680px) {
+  .grid { grid-template-columns:1fr; }
+  .panel { padding:14px; }
+  .document-list li { grid-template-columns:36px minmax(0,1fr); row-gap:3px; }
+  .file-actions { grid-column:2; }
+  .file-actions a { min-height:44px; }
 }
 </style>

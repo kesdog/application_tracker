@@ -3,16 +3,16 @@ from datetime import timedelta, timezone
 from typing import Protocol
 import hashlib
 import json
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.activity import record_audit, record_event
 from app.applications import InvalidApplication, get_application
-from app.models import ActorType, ApplicationStatus, FollowUp, FollowUpChannel, FollowUpStatus, MailDraftOperation, Note, NoteType, utc_now
+from app.models import ActorType, ApplicationStatus, FollowUp, FollowUpChannel, FollowUpStatus, MailDraftOperation, Note, NoteType, Task, TaskStatus, utc_now
 from app.followup_templates import RevisionConflict, TAG
 from app.work import child
 
@@ -58,6 +58,11 @@ class DraftRequest(BaseModel):
     operation_id: UUID = Field(default_factory=uuid4)
 
 
+class SavedDraftRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1, strict=True)
+
+
 class DraftResult(BaseModel):
     location: str
     note_id: str | None
@@ -66,12 +71,19 @@ class DraftResult(BaseModel):
 
 
 def draft_followup(
-    session: Session, application_id: str, followup_id: str, data: DraftRequest,
+    session: Session, application_id: str, followup_id: str, data: DraftRequest | SavedDraftRequest,
     provider: MailProvider, *, actor_type: ActorType = ActorType.HUMAN,
     actor_reference: str | None = None,
 ) -> DraftResult:
-    operation_id = str(data.operation_id)
-    request_hash = hashlib.sha256(json.dumps([application_id, followup_id, data.content, data.expected_revision]).encode()).hexdigest()
+    saved_message = isinstance(data, SavedDraftRequest)
+    content = None if saved_message else data.content
+    # Repeat clicks and reloads share one receipt for this saved message revision.
+    if saved_message:
+        operation_id = str(uuid5(NAMESPACE_URL, f'application-tracker:saved-draft:{followup_id}:{data.expected_revision}'))
+        session.execute(text('BEGIN IMMEDIATE'))
+    else:
+        operation_id = str(data.operation_id)
+    request_hash = hashlib.sha256(json.dumps([application_id, followup_id, content, data.expected_revision]).encode()).hexdigest()
     receipt = session.get(MailDraftOperation, operation_id)
     if receipt:
         if receipt.request_hash != request_hash:
@@ -92,10 +104,24 @@ def draft_followup(
     if application.status == ApplicationStatus.CLOSED:
         raise InvalidApplication('Reopen the application before drafting')
     connected = provider.is_connected()
+    if saved_message:
+        if not connected:
+            raise InvalidApplication('Connect Google with Gmail draft permission in Settings to write a Gmail draft.')
+        content = item.body
+        if not item.subject.strip() or not content.strip():
+            raise InvalidApplication('Provide a subject and message before creating a mailbox draft.')
+        marker = f'Follow-up: {item.id}; revision: {item.revision}\n'
+        pending_task = session.scalar(select(Task.id).where(
+            Task.application_id == application_id, Task.status == TaskStatus.PENDING,
+            Task.title.startswith('AI: Write follow-up #'),
+            Task.description.startswith(marker, autoescape=True),
+        ).limit(1))
+        if pending_task:
+            raise InvalidApplication('A mailbox draft is already queued. Finish or cancel that request before creating a Gmail draft.')
     if connected:
         if not item.recipient_email:
             raise InvalidApplication('Choose a recipient before creating a mailbox draft')
-        if TAG.search(data.content) or TAG.search(item.subject or ''):
+        if TAG.search(content) or TAG.search(item.subject or ''):
             raise InvalidApplication('Fill or remove unresolved variables before creating a mailbox draft')
     original_revision = item.revision
     receipt = MailDraftOperation(id=operation_id, application_id=application_id,
@@ -113,7 +139,7 @@ def draft_followup(
             session.delete(receipt)
             session.commit()
             raise RevisionConflict('The follow-up changed before draft creation. Reload and review before retrying.')
-        reference = provider.create_draft(application, item, data.content)
+        reference = provider.create_draft(application, item, content)
         result = DraftResult(location="MAILBOX", note_id=None, message_reference=reference, message="Draft placed in the connected mailbox. Nothing was sent.")
         session.rollback()
         session.execute(text('BEGIN IMMEDIATE'))
@@ -134,17 +160,17 @@ def draft_followup(
             session.delete(receipt)
             session.commit()
             raise RevisionConflict('The follow-up changed before saving the local draft. Reload and review before retrying.')
-        note = Note(application_id=application_id, content=data.content, type=NoteType.EMAIL_DRAFT, created_by=actor_type.value)
+        note = Note(application_id=application_id, content=content, type=NoteType.EMAIL_DRAFT, created_by=actor_type.value)
         session.add(note)
         session.flush()
         record_event(session, application_id, "NOTE_CREATED", "Email draft saved as a note", actor_type=actor_type, actor_reference=actor_reference, metadata={"note_id": note.id, "followup_id": item.id})
-        record_audit(session, application_id, "NOTE", note.id, "CREATE", new={"content": data.content, "type": NoteType.EMAIL_DRAFT}, actor_type=actor_type, actor_reference=actor_reference)
+        record_audit(session, application_id, "NOTE", note.id, "CREATE", new={"content": content, "type": NoteType.EMAIL_DRAFT}, actor_type=actor_type, actor_reference=actor_reference)
         result = DraftResult(location="LOCAL_NOTE", note_id=note.id, message_reference=None, message="Draft saved as a local note. It was not placed in a mailbox or sent.")
-    if item.body != data.content or item.status != FollowUpStatus.PREPARED:
+    if item.body != content or item.status != FollowUpStatus.PREPARED:
         from app.followup_templates import remember_message
         remember_message(session, item)
         previous = {"status": item.status, "body": item.body, "revision": item.revision, "approved_revision": item.approved_revision}
-        item.body = data.content
+        item.body = content
         item.status = FollowUpStatus.PREPARED
         item.revision += 1
         item.approved_revision = None

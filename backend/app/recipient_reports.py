@@ -85,6 +85,7 @@ CANDIDATE_FIELDS = ('name', 'email', 'emails', 'role', 'purpose', 'source_url', 
     'vacancy_responsibility', 'vacancy_reference', 'exclusion_reason', 'contact_priority',
     'employer_match', 'fit', 'source_observations', 'cache_stale', 'confidence')
 CANDIDATE_FIELDS += ('association', 'vacancy_evidence', 'extraction_quality', 'purpose_evidence')
+CANDIDATE_FIELDS += ('recruitment_instructions_confirmed', 'evidence_source', 'reply_header')
 
 
 def derived_report(page, url):
@@ -96,7 +97,7 @@ def derived_report(page, url):
         'employer_excerpt': (page.get('employer_excerpt') or '')[:600],
         'summary': (page.get('text') or page.get('summary') or '')[:1000],
         'outcome': page.get('outcome', 'results'),
-        **{k: clean(page[k]) for k in ('upstream_outcome', 'error', 'truncation', 'rendering_signals', 'source_dates') if k in page},
+        **{k: clean(page[k]) for k in ('upstream_outcome', 'error', 'error_type', 'failure_stage', 'truncation', 'rendering_signals', 'source_dates', 'listing_evidence') if k in page},
         'stale': bool(page.get('stale')), 'candidates': [clean({k: c[k] for k in CANDIDATE_FIELDS if k in c}) for c in candidates[:100]],
         'contact_links': list(dict.fromkeys(link for link in links if isinstance(link, str) and len(link) <= 2048))[:100]}
 
@@ -298,6 +299,13 @@ class SearchOnlyCache:
 
     def stats(self):
         return self.cache.stats()
+
+    def delete(self, key):
+        if key.startswith('page:'):
+            self.pages.pop(key, None)
+        # Failure observations and searches live in SQLite. Also remove any
+        # legacy persisted page without putting raw HTML back in that store.
+        self.cache.delete(key)
 
     def prune(self):
         self.pages.clear()

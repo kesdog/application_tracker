@@ -241,7 +241,7 @@ onUnmounted(() => window.removeEventListener('tracker:invalidate', onInvalidatio
       ]">
       <template #overview>
         <section class="panel" :aria-label="t('Application overview')">
-          <div class="overview-top"><div class="source-actions"><a v-if="application.job_url" :href="application.job_url" target="_blank" rel="noopener noreferrer">{{ t("Job posting") }} <i class="pi pi-external-link" aria-hidden="true" /></a><span v-else class="missing-value">{{ t("Job posting not linked") }}</span><Button v-if="application.job_url" type="button" severity="secondary" outlined size="small" @click="copyJobPosting"><i class="pi pi-copy" aria-hidden="true" />{{ t("Copy job posting") }}</Button></div><AppTag v-bind="postingStatusMeta[application.posting_status]" /></div>
+          <div class="overview-top"><div class="source-actions"><a v-if="application.job_url" :href="application.job_url" target="_blank" rel="noopener noreferrer">{{ t("Job posting") }} <i class="pi pi-external-link" aria-hidden="true" /></a><span v-else class="missing-value">{{ t("Job posting not linked") }}</span><Button v-if="application.job_url" type="button" severity="secondary" outlined size="small" icon="pi pi-copy" :label="t('Copy job posting')" @click="copyJobPosting" /></div><AppTag v-bind="postingStatusMeta[application.posting_status]" /></div>
           <p v-if="postingCopyNotice" :role="postingCopyError ? 'alert' : 'status'" class="hint">{{ postingCopyNotice }}</p>
           <div class="overview-meta"><span>{{ t("Applied") }} {{ application.date_applied }}</span><span v-if="application.deadline">{{ application.deadline_kind === 'FIRST_ROUND' ? t("First-round selection") : t("Applications close") }} {{ application.deadline }}</span><EmailReference v-if="hasText(application.email_reference)" :reference="application.email_reference" :context="t('{p0} at {p1}', { p0: application.job_title, p1: application.company })" /></div>
           <details class="supporting-details"><summary>{{ t("Application details") }}</summary><dl class="details">
@@ -250,7 +250,6 @@ onUnmounted(() => window.removeEventListener('tracker:invalidate', onInvalidatio
             <div v-if="application.intermediary"><dt>{{ t("Via / intermediary") }}</dt><dd>{{ application.intermediary }}</dd></div>
             <div v-if="hasText(application.phone_number)"><dt>{{ t("Phone number") }}</dt><dd><a :href="`tel:${application.phone_number}`">{{ application.phone_number }}</a></dd></div>
             <div v-if="application.contact_type === 'PHONE'"><dt>{{ t("Contact type") }}</dt><dd>{{ t("Phone") }}</dd></div>
-            <div v-if="hasText(application.remote_policy)"><dt>{{ t("Remote policy") }}</dt><dd>{{ remotePolicyLabel(application.remote_policy) }}</dd></div>
             <div v-if="hasText(application.source) && application.source !== 'OTHER'"><dt>{{ t("Source") }}</dt><dd>{{ jobSourceLabel(application.source) }}</dd></div>
             <div v-if="application.followup_delay_days !== null && application.followup_delay_days !== 7"><dt>{{ t("Follow-up delay") }}</dt><dd>{{ application.followup_delay_days }} {{ t("days") }}</dd></div>
             <div v-for="field in visibleOptionalFields" :key="field.key"><dt>{{ messageText(String((field.label) ?? '')) }}</dt><dd>{{ application[field.key] }}</dd></div>

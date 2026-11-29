@@ -3,9 +3,9 @@ import { t, messageText, errorText } from './i18n'
 
 import PageTabs from './components/shared/PageTabs.vue'
 import Button from 'primevue/button'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listTasks, updateTask, type TaskListItem } from './api'
-import { dateTimeText, relativeDateText } from './dateText'
+import { dateTimeText } from './dateText'
 import Pagination from './Pagination.vue'
 import AppTag from './components/shared/AppTag.vue'
 import { taskStatusMeta, urgencyMeta } from './presentation/taskPresentation'
@@ -20,6 +20,8 @@ const pending = computed(() => tasks.value.filter(item => item.status === 'PENDI
 const finished = computed(() => tasks.value.filter(item => item.status !== 'PENDING'))
 const visiblePending = computed(() => pending.value.slice((pendingPage.value - 1) * pageSize, pendingPage.value * pageSize))
 const visibleFinished = computed(() => finished.value.slice((finishedPage.value - 1) * pageSize, finishedPage.value * pageSize))
+watch(() => pending.value.length, total => { pendingPage.value = Math.min(pendingPage.value, Math.max(1, Math.ceil(total / pageSize))) })
+watch(() => finished.value.length, total => { finishedPage.value = Math.min(finishedPage.value, Math.max(1, Math.ceil(total / pageSize))) })
 
 async function load() {
   loading.value = true; error.value = ''
@@ -44,8 +46,7 @@ onUnmounted(() => window.removeEventListener('tracker:invalidate', onInvalidatio
 
 <template>
   <section aria-labelledby="tasks-page-title">
-    <div class="page-heading"><div><h2 id="tasks-page-title">{{ t("Tasks") }}</h2></div><Button type="button" :disabled="loading" @click="load">{{ loading ? t("Working…") : t("Refresh") }}</Button></div>
-    <p class="intro">{{ t("See every application task in due-date order.") }}</p>
+    <div class="page-heading"><div><h2 id="tasks-page-title" class="sr-only">{{ t("Tasks") }}</h2></div><Button type="button" class="mobile-icon-button" :icon="loading ? 'pi pi-spinner pi-spin' : 'pi pi-refresh'" :label="loading ? t('Working…') : t('Refresh')" :aria-label="loading ? t('Working…') : t('Refresh')" :title="t('Refresh')" :disabled="loading" @click="load" /></div>
     <p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p>
     <p v-if="loading && !tasks.length" role="status">{{ t("Loading tasks…") }}</p>
     <div v-else-if="!tasks.length" class="empty-panel">{{ t("No tasks yet. Add one from an application.") }}</div>
@@ -54,7 +55,7 @@ onUnmounted(() => window.removeEventListener('tracker:invalidate', onInvalidatio
       <template #current><p v-if="!pending.length" class="empty-panel">{{ t("Nothing to do right now.") }}</p>
 
       <div class="task-list"><article v-for="item in visiblePending" :key="item.id" class="task-row" :class="{ overdue: urgencyMeta(item.due_at).tone === 'overdue' }">
-        <div><p class="due">{{ item.title }} — {{ item.due_at ? relativeDateText(item.due_at, 'due ') : t("no due date") }}</p><AppTag v-bind="urgencyMeta(item.due_at)" /><p class="context"><a :href="`#/applications/${item.application.id}`">{{ item.application.job_title }}</a> · {{ item.application.company }}</p><details v-if="item.description || item.due_at" class="task-details"><summary>{{ t("Details") }}</summary><p v-if="item.description" class="description">{{ item.description }}</p><p v-if="item.due_at" class="exact">{{ dateTimeText(item.due_at) }}</p></details></div>
+        <div><p class="due">{{ item.title }}</p><AppTag v-bind="urgencyMeta(item.due_at)" /><time v-if="item.due_at" :datetime="item.due_at" class="exact task-date">{{ dateTimeText(item.due_at) }}</time><p class="context"><a :href="`#/applications/${item.application.id}`">{{ item.application.job_title }}</a> · {{ item.application.company }}</p><details v-if="item.description" class="task-details"><summary>{{ t("Details") }}</summary><p v-if="item.description" class="description">{{ item.description }}</p></details></div>
         <div class="actions"><Button type="button" :disabled="loading" @click="setStatus(item, 'COMPLETED')">{{ t("Complete") }}</Button><Button type="button" :disabled="loading" @click="setStatus(item, 'CANCELLED')">{{ t("Cancel") }}</Button></div>
       </article><Pagination v-model:page="pendingPage" :total="pending.length" :page-size="pageSize" :label="t('tasks')" /></div>
       </template><template #history><p v-if="!finished.length" class="empty-panel">{{ t("No history yet.") }}</p><template v-if="finished.length"><div class="task-list"><article v-for="item in visibleFinished" :key="item.id" class="task-row muted-row"><div><p class="due">{{ item.title }}</p><AppTag v-bind="taskStatusMeta[item.status]" /><p class="context"><a :href="`#/applications/${item.application.id}`">{{ item.application.job_title }}</a> · {{ item.application.company }}</p></div><Button type="button" :disabled="loading" @click="setStatus(item, 'PENDING')">{{ t("Reopen") }}</Button></article><Pagination v-model:page="finishedPage" :total="finished.length" :page-size="pageSize" :label="t('completed tasks')" /></div></template>
@@ -76,4 +77,5 @@ onUnmounted(() => window.removeEventListener('tracker:invalidate', onInvalidatio
 @media (max-width: 600px) { .task-row { flex-direction: column; } }
 }
 summary { cursor:pointer; font-size:13px; color:var(--at-text-muted); margin-top:10px; }
+.task-date { margin-inline-start:8px; }
 </style>

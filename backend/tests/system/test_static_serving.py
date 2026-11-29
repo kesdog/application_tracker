@@ -16,6 +16,16 @@ def test_frontend_assets_and_deep_links_are_served_without_swallowing_api_404s(t
         assert client.get('/assets/app.js').text == 'fixture asset'
         assert client.get('/api/health').json()['version'] == __version__
         assert client.get('/api/missing').status_code == 404
+        alias = 'http://localhost:8000'
+        canonical = 'http://127.0.0.1:8000'
+        for path in ('/', '/applications/example?view=current'):
+            response = client.get(alias + path, follow_redirects=False)
+            assert response.status_code == 307
+            assert response.headers['location'] == canonical + path
+            assert response.headers['cache-control'] == 'no-store'
+        for path in ('/api/connections/ai', '/api/applications/sync/status'):
+            assert client.get(alias + path).status_code == 421
+            assert client.get(canonical + path).status_code == 200
 
 
 def test_independent_phone_shell_is_public_and_scoped_without_exposing_workspace_apis(tmp_path):

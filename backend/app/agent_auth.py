@@ -57,6 +57,12 @@ def token_fingerprint(token: str) -> str:
     return _hash(token)
 
 
+def bearer_token(authorization: str | None) -> str | None:
+    """HTTP authentication scheme names are case insensitive."""
+    parts = (authorization or '').split()
+    return parts[1] if len(parts) == 2 and parts[0].casefold() == 'bearer' else None
+
+
 def regenerate(session: Session) -> AgentTokenCreated:
     token = secrets.token_urlsafe(48)
     credential = session.get(AgentCredential, 1)

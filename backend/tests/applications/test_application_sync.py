@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from app import mailbox_import
 from app.google_connection import GoogleConnectionError, GoogleMailProvider
-from app.models import Application, MailImportReceipt, MailSyncBoundary, MailSyncScope, TimelineEvent
+from app.mail_filters import sender_address
+from app.models import Application, FollowUp, MailImportReceipt, MailSenderFilter, MailSyncBoundary, MailSyncScope, TimelineEvent
 
 
 @pytest.fixture(autouse=True)
@@ -21,9 +22,9 @@ def same_origin(client):
     client.headers['Origin'] = 'http://127.0.0.1:8000'
 
 
-def mail(message_id, body, *, thread='aa', day=1, subject='Application Engineer at Example'):
+def mail(message_id, body, *, thread='aa', day=1, subject='Application Engineer at Example', sender=''):
     return {'id':message_id, 'thread_id':thread, 'headers':[{'name':'Subject','value':subject},
-        {'name':'Date','value':f'{day:02d} Oct 2026 12:00:00 +0200'}], 'content':body}
+        {'name':'Date','value':f'{day:02d} Oct 2026 12:00:00 +0200'}, {'name':'From','value':sender}], 'content':body}
 
 
 class FakeMail:
@@ -32,13 +33,24 @@ class FakeMail:
         self.messages = {item['id']:item for page in pages for item in page}
         self.reads = []
         self.searches = []
-    def application_messages(self, token, *, after=None, before=None):
+        self.search_modes = []
+        self.sender_reads = []
+    @staticmethod
+    def sender(item):
+        return next((sender_address(header['value']) for header in item['headers'] if header['name'] == 'From'), '')
+    def application_messages(self, token, *, after=None, before=None, include_senders=(), exclude_senders=(), publicity=False):
         self.searches.append((token, after, before))
+        self.search_modes.append((include_senders, exclude_senders, publicity))
         page = int(token or 0)
         items = [item for item in self.pages[page] if 'internal_date' not in item or (
             (after is None or int(item['internal_date']) > after * 1000)
             and (before is None or int(item['internal_date']) < before * 1000))]
+        items = [item for item in items if self.sender(item) not in exclude_senders and (
+            self.sender(item) in include_senders if include_senders else item.get('keyword_match', True))]
         return {'messages':[{'id':item['id']} for item in items], **({'nextPageToken':str(page+1)} if page+1<len(self.pages) else {})}
+    def application_sender(self, message_id):
+        self.sender_reads.append(message_id)
+        return self.sender(self.messages[message_id])
     def application_message(self, message_id):
         self.reads.append(message_id)
         value = self.messages[message_id]
@@ -80,6 +92,52 @@ def save_mail_limit(client, limit):
     settings = client.get('/api/settings/general').json()
     revision = settings.pop('revision')
     return client.put('/api/settings/general', json={**settings, 'mail_sync_max_messages': limit, 'expected_revision': revision})
+
+
+def test_sender_priority_catches_up_and_publicity_is_only_searched_on_request(client):
+    service = setup(client, [[]])
+    service.clock = lambda: datetime(2026, 11, 1, tzinfo=timezone.utc).timestamp()
+    client.app.state.google = service.google
+    client.post('/api/applications/sync')
+    assert finish(client)['gmail'] == 'COMPLETED'
+
+    account = hashlib.sha256(b'person@example.com').hexdigest()
+    preferred, publicity = 'notify@hiring.example', 'donotreply@match.indeed.com'
+    with Session(service.engine) as session:
+        session.add(MailSenderFilter(account=account, sender=preferred, kind='priority'))
+        session.add(MailImportReceipt(account=account, message_id='ca15', thread_id='legacy', state='REVIEW',
+            subject='Legacy digest', reason='Review', message_at=datetime(2026, 10, 23)))
+        session.commit()
+
+    previous_delivery = str(int(datetime(2026, 10, 20, tzinfo=timezone.utc).timestamp()) * 1000)
+    service.clock = lambda: datetime(2026, 11, 5, tzinfo=timezone.utc).timestamp()
+    service.mail = FakeMail([[
+        mail('ca13', 'Thank you for applying for Engineer at Example.', sender=publicity),
+        mail('ca14', 'Thank you for applying for Developer at Example.', sender='notifications@indeed.com'),
+        {**mail('ca12', 'We received your details.', sender='Recruiting <NOTIFY@hiring.example>'),
+         'internal_date': previous_delivery, 'keyword_match': False},
+    ]])
+    service.mail.messages['ca15'] = mail('ca15', 'Job digest', sender=publicity)
+    save_mail_limit(client, 1)
+    client.post('/api/applications/sync')
+    first = finish(client)
+    assert first['limit_reached'] and service.mail.reads == ['ca12']
+    assert service.mail.search_modes == [((preferred,), (publicity,), False), ((), (publicity,), False)]
+
+    save_mail_limit(client, 10)
+    client.post('/api/applications/sync')
+    standard = finish(client)
+    assert standard['created'] == 1 and standard['review_count'] == standard['publicity_count'] == 1
+    assert service.mail.reads == ['ca12', 'ca14'] and service.mail.sender_reads == ['ca15']
+    assert service.mail.search_modes[-2:] == [((preferred,), (publicity,), False), ((), (publicity,), False)]
+
+    client.post('/api/applications/sync', json={'include_publicity': True})
+    fallback = finish(client)
+    assert fallback['created'] == 0 and fallback['publicity_count'] == 2
+    assert service.mail.search_modes[-3:] == [((preferred,), (publicity,), False), ((), (publicity,), False), ((publicity,), (), True)]
+    assert service.mail.reads == ['ca12', 'ca14', 'ca13']
+    assert [row['message_id'] for row in client.get('/api/workspace/mail-reviews').json()['items']] == ['ca12']
+    assert {row['message_id'] for row in client.get('/api/workspace/mail-reviews?publicity=true').json()['items']} == {'ca13', 'ca15'}
 
 
 @pytest.mark.parametrize('limit', [0, 1001, 1.5, True, None])
@@ -192,6 +250,17 @@ def test_sync_paginates_new_and_existing_mail_then_drive_and_retries_without_dup
     assert client.get('/api/applications/sync/status',headers={'Authorization':'Bearer agent'}).status_code==403
 
 
+def test_confirmation_with_company_in_subject_uses_the_email_calendar_date(client):
+    confirmation = mail('ca16', 'We have received your application for the position of Engineer.',
+                        subject='Thank you for your application at Example.')
+    confirmation['headers'][1]['value'] = '01 Oct 2026 23:30:00 -0400'
+    setup(client, [[confirmation]])
+    client.post('/api/applications/sync')
+    result = finish(client)
+    assert result['created'] == 1 and result['review_count'] == 0
+    assert client.get('/api/applications').json()[0]['date_applied'] == '2026-10-01'
+
+
 def test_latest_explicit_update_wins_without_overwriting_original_fields_or_quoted_history(client):
     app=seed(client)
     service=setup(client,[[mail('abc3','Engineer at Example. We invite you to an interview.',day=9),
@@ -259,6 +328,22 @@ def test_disabled_gmail_api_reports_setup_without_claiming_expired_consent(clien
     assert result['checked'] == result['created'] == result['updated'] == 0
     assert result['drive'] == 'COMPLETED'
     assert 'Enable the Gmail API' in result['warnings'][0]
+    assert result['gmail_ready'] and 'Enable the Gmail API' in result['gmail_message']
+
+
+def test_expired_connection_reports_actionable_gmail_readiness_before_a_run(client):
+    service = setup(client, [[]])
+    service.google = SimpleNamespace(status=lambda: {'status':'RECONNECT_REQUIRED','email':'person@example.com',
+        'capabilities':{'gmail_read':False},'message':'Google authorization expired. Reconnect Google.'})
+    status = client.get('/api/applications/sync/status').json()
+    assert status['state'] == 'IDLE' and status['gmail_ready'] is False
+    assert status['gmail_message'] == 'Google authorization expired. Reconnect Google.'
+    client.post('/api/applications/sync')
+    result = finish(client)
+    assert result['gmail'] == 'SETUP_REQUIRED' and result['checked'] == 0
+    assert result['gmail_message'] == status['gmail_message']
+    assert result['drive'] == 'COMPLETED'  # device sync remains independent of mailbox consent
+    assert not service.mail.reads
 
 
 @pytest.mark.parametrize('operation', ['application_messages', 'application_message'])
@@ -443,7 +528,8 @@ def test_gmail_sync_adapter_reads_paginated_html_without_attachments_or_mailbox_
         value={'messages':[{'id':'abcd'}],'nextPageToken':'next'} if path.endswith('/messages') else {
             'id':'abcd','threadId':'aa','internalDate':'1790850000000','payload':{'parts':[
                 {'mimeType':'text/html','body':{'data':base64.urlsafe_b64encode(b'<p>Confirmation</p>').decode()}},
-                {'mimeType':'text/plain','filename':'private.txt','body':{'data':base64.urlsafe_b64encode(b'attachment').decode()}}]}}
+                {'mimeType':'text/plain','filename':'private.txt','body':{'data':base64.urlsafe_b64encode(b'attachment').decode()}}],
+                'headers': [{'name': 'From', 'value': 'Recruiting <HR@employer.example>'}]}}
         return httpx.Response(200, json=value)
     provider=GoogleMailProvider(SimpleNamespace(api=api))
     assert provider.application_messages('previous', after=1790000000, before=1791000000)['nextPageToken']=='next'
@@ -451,6 +537,14 @@ def test_gmail_sync_adapter_reads_paginated_html_without_attachments_or_mailbox_
     assert '<p>Confirmation</p>' in message['content'] and 'attachment' not in message['content']
     assert calls[0][3]['params']['pageToken']=='previous'
     assert calls[0][3]['params']['q'].endswith(' after:1790000000 before:1791000000')
+    assert {'application', 'apply', 'applying', 'postuler', 'Bewerbung', 'postulación', 'candidarsi', 'solliciteren'} <= {
+        term.strip('{}') for term in calls[0][3]['params']['q'].split()}
+    provider.application_messages(include_senders=('hr@employer.example',), exclude_senders=('donotreply@match.indeed.com',))
+    assert calls[-1][3]['params']['q'] == '-in:spam -in:trash -in:drafts -from:donotreply@match.indeed.com {from:hr@employer.example}'
+    provider.application_messages(include_senders=('donotreply@match.indeed.com',), publicity=True)
+    assert '{from:donotreply@match.indeed.com} {"your application"' in calls[-1][3]['params']['q']
+    assert provider.application_sender('abcd') == 'hr@employer.example'
+    assert calls[-1][3]['params']['metadataHeaders'] == 'From' and calls[-1][3]['params']['format'] == 'metadata'
     assert all(call[:2]==('gmail_read','GET') for call in calls)
 
 
@@ -534,6 +628,8 @@ def test_first_scan_choice_survives_caps_restart_and_a_later_different_option(cl
 
 
 def test_existing_completed_accounts_do_not_need_a_new_first_scan_choice(client):
+    from app.mailbox_evidence import months_before
+
     service = setup(client, [[]])
     account = hashlib.sha256(b'person@example.com').hexdigest()
     with Session(service.engine) as session:
@@ -541,9 +637,12 @@ def test_existing_completed_accounts_do_not_need_a_new_first_scan_choice(client)
     service.clock = lambda: 1800000100
     assert not service.status()['initial_scan_required']
     client.post('/api/applications/sync', json={'lookback_months': 1}); finish(client)
-    assert service.mail.searches[0][1:] == (1800000000 - 300, 1800000100)
+    assert service.mail.searches[0][1:] == (months_before(1800000100, 3, 'Europe/Paris') - 1, 1800000100)
     with Session(service.engine) as session:
         assert session.get(MailSyncScope, account) is None
+    service.clock = lambda: 1800000200
+    client.post('/api/applications/sync'); finish(client)
+    assert service.mail.searches[-1][1:] == (1800000100 - 300, 1800000200)
 
 
 @pytest.mark.parametrize(('start', 'months', 'expected'), [
@@ -642,6 +741,143 @@ def test_ambiguous_strong_references_cannot_be_disambiguated_by_a_weaker_role_ma
     assert value['created'] == value['updated'] == 0 and value['review_count'] == 1
     assert 'Several applications' in value['reviews'][0]['reason']
     assert {record['id'] for record in client.get('/api/applications').json()} == {first['id'], second['id']}
+
+
+def test_recent_review_is_rechecked_once_and_matches_employer_and_role(client):
+    def apply(company, role):
+        return client.post('/api/applications', json={
+            'company': company, 'job_title': role, 'date_applied': '2026-10-01', 'email_reference': 'Original reference'
+        }).json()
+
+    target = apply('Nordwind GmbH', 'Entwickler Fullstack (m/w/d)')
+    same_company = apply('Nordwind GmbH', 'Designer')
+    same_role = apply('Anders', 'Entwickler Fullstack (m/w/d)')
+    reply = mail('fb04', 'Wir können Ihre Bewerbung leider nicht weiter berücksichtigen.',
+                 subject='Ihre Bewerbung als Entwickler Full-Stack', sender='HR <jobs@nordwind.example>', day=9)
+    alert = mail('fb05', 'Votre alerte : 20 nouvelles offres correspondent à votre profil. '
+                 'Nordwind GmbH sucht Entwickler Full-Stack.', subject='Entwickler Full-Stack',
+                 sender='alerts@notification.bebee.com', day=10, thread='other')
+    service = setup(client, [[reply, alert]])
+    service.clock = lambda: datetime(2026, 10, 15, tzinfo=timezone.utc).timestamp()
+    account = hashlib.sha256(b'person@example.com').hexdigest()
+    with Session(service.engine) as session:
+        session.add(MailImportReceipt(account=account, message_id='fb04', thread_id='aa', state='REVIEW',
+                                      subject='Pending review', reason='Old scanner', sender='jobs@nordwind.example',
+                                      message_at=datetime(2026, 10, 9, 10)))
+        session.commit()
+
+    client.post('/api/applications/sync')
+    result = finish(client)
+    assert (result['checked'], result['created'], result['updated'], result['review_count']) == (2, 0, 1, 0)
+    assert client.get('/api/applications/' + target['id']).json()['outcome'] == 'UNSUCCESSFUL'
+    for other in (same_company, same_role):
+        assert client.get('/api/applications/' + other['id']).json()['status'] == 'SUBMITTED'
+    with Session(service.engine) as session:
+        ignored = session.get(MailImportReceipt, (account, 'fb05'))
+        assert ignored.state == 'IGNORED' and ignored.application_id is None
+    client.post('/api/applications/sync')
+    assert finish(client)['checked'] == 0
+    assert service.mail.reads == ['fb05', 'fb04']
+
+
+@pytest.mark.parametrize('contact_in_followup', [False, True])
+@pytest.mark.parametrize('application_date', ['2026-06-30', '2026-10-01'])
+def test_sync_creates_confirmations_and_retries_missed_closures_using_hiring_contact(client, contact_in_followup, application_date):
+    from app.mailbox_evidence import MAIL_CLASSIFIER_VERSION
+
+    general = client.get('/api/settings/general').json()
+    revision = general.pop('revision')
+    assert client.put('/api/settings/general', json={**general, 'mail_sync_not_before': '2026-07-01',
+                     'expected_revision': revision}).status_code == 200
+
+    def apply(company, role, **extra):
+        response = client.post('/api/applications', json={
+            'company': company, 'job_title': role, 'date_applied': application_date,
+            'email_reference': 'Original reference', **extra,
+        })
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    target = apply('Acme France', 'Engineer (F/H)',
+                   **({} if contact_in_followup else {'contact_email': 'jobs@acme.com'}))
+    other_role = apply('Acme France', 'Designer', contact_email='jobs@acme.com')
+    other_company = apply('Other Employer', 'Engineer (F/H)', contact_email='jobs@other.com')
+    closure = mail('fc10', 'Bonjour, le poste a été pourvu.', day=9,
+                   sender='Human Resources <person@acme.com>', subject='RE: Suivi de ma candidature — Engineer (F/H)')
+    confirmation = mail('fc11', 'Thank you for applying for Tester at New Employer.', day=12, thread='new')
+    service = setup(client, [[closure, confirmation]])
+    service.clock = lambda: datetime(2026, 10, 15, tzinfo=timezone.utc).timestamp()
+    account = hashlib.sha256(b'person@example.com').hexdigest()
+    with Session(service.engine) as session:
+        if contact_in_followup:
+            followup = session.scalar(select(FollowUp).where(FollowUp.application_id == target['id']))
+            followup.recipient_email = 'jobs@acme.com'
+        session.add(MailImportReceipt(account=account, message_id='fc10', thread_id='aa', state='REVIEW',
+                    subject=closure['headers'][0]['value'], sender='person@acme.com', reason='Old scanner',
+                    message_at=datetime(2026, 10, 9, 10), scanner_version=1))
+        session.add(MailSyncBoundary(account=account, checked_through=int(datetime(2026, 10, 10, tzinfo=timezone.utc).timestamp()),
+                                     query_version=2))
+        session.commit()
+
+    client.post('/api/applications/sync'); result = finish(client)
+    assert (result['created'], result['updated'], result['checked'], result['review_count']) == (1, 1, 2, 0)
+    saved = client.get('/api/applications/' + target['id']).json()
+    assert (saved['status'], saved['outcome'], saved['date_applied']) == ('CLOSED', 'UNSUCCESSFUL', application_date)
+    assert saved['email_reference'].startswith('Original reference') and 'fc10' in saved['email_reference']
+    for other in (other_role, other_company):
+        assert client.get('/api/applications/' + other['id']).json()['status'] == 'SUBMITTED'
+    with Session(service.engine) as session:
+        receipt = session.get(MailImportReceipt, (account, 'fc10'))
+        assert (receipt.state, receipt.application_id, receipt.scanner_version) == ('APPLIED', target['id'], MAIL_CLASSIFIER_VERSION)
+    assert len(client.get('/api/applications').json()) == 4
+    client.post('/api/applications/sync'); repeated = finish(client)
+    assert (repeated['checked'], repeated['created'], repeated['updated']) == (0, 0, 0)
+    assert len(client.get('/api/applications').json()) == 4
+
+
+@pytest.mark.parametrize('shared_domain', ['employer.com', 'gmail.com'])
+def test_closure_cannot_choose_between_vacancies_or_infer_an_employer_from_personal_mail(client, shared_domain):
+    companies = ('Employer One',) if shared_domain == 'gmail.com' else ('Employer One', 'Employer Two')
+    for company in companies:
+        response = client.post('/api/applications', json={'company': company, 'job_title': 'Engineer',
+                    'date_applied': '2026-10-01', 'contact_email': 'jobs@' + shared_domain,
+                    'email_reference': 'Original reference'})
+        assert response.status_code == 201, response.text
+    service = setup(client, [[mail('fc12', 'Le poste a été pourvu.', day=9,
+                    sender='person@' + shared_domain, subject='RE: Suivi de ma candidature — Engineer')]])
+    client.post('/api/applications/sync'); result = finish(client)
+    assert result['created'] == 0 and result['review_count'] == 1
+    assert all(app['status'] == 'SUBMITTED' for app in client.get('/api/applications').json())
+    with Session(service.engine) as session:
+        receipt = session.get(MailImportReceipt, (hashlib.sha256(b'person@example.com').hexdigest(), 'fc12'))
+        assert not receipt.lifecycle_applied
+
+
+def test_known_hiring_contact_does_not_override_an_explicitly_different_employer(client):
+    target = client.post('/api/applications', json={'company': 'Existing Employer', 'job_title': 'Engineer',
+        'date_applied': '2026-10-01', 'contact_email': 'recruiter@agency.com', 'email_reference': 'Original reference'}).json()
+    setup(client, [[mail('fc13', 'Thank you for applying for Engineer at New Employer.', day=9,
+        sender='recruiter@agency.com')]])
+    client.post('/api/applications/sync'); result = finish(client)
+    assert (result['created'], result['updated']) == (1, 0)
+    assert client.get('/api/applications/' + target['id']).json()['revision'] == target['revision']
+    assert {app['company'] for app in client.get('/api/applications').json()} == {'Existing Employer', 'New Employer'}
+
+
+def test_ignored_address_is_skipped_without_excluding_other_addresses_at_same_employer(client):
+    hidden = 'alerts@example.test'
+    visible = 'hiring@example.test'
+    service = setup(client, [[
+        mail('fb06', 'Thank you for applying for Designer at Example.', sender=hidden),
+        mail('fb07', 'Thank you for applying for Engineer at Example.', sender=visible),
+    ]])
+    client.app.state.google = service.google
+    assert client.post('/api/workspace/mail-filters/ignore', json={'sender': hidden}).status_code == 200
+    client.post('/api/applications/sync', json={'include_publicity': True})
+    result = finish(client)
+    assert (result['checked'], result['created'], result['review_count']) == (1, 1, 0)
+    assert service.mail.reads == ['fb07']
+    assert all(hidden in excluded for _, excluded, _ in service.mail.search_modes)
 
 
 def test_recent_mail_cannot_import_an_application_dated_before_2026(client):

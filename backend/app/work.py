@@ -541,11 +541,11 @@ def change_followup_language(session: Session, data: templates.FollowUpLanguageI
     return {"settings": templates.current_settings(session, settings), "rewritten": rewritten}
 
 
-def ai_request(session: Session, application_id: str, item_id: str, settings: Settings) -> dict:
+def ai_request(session: Session, application_id: str, item_id: str, settings: Settings, *, library_document_ids=None) -> dict:
     from app.sync.domain import require_local_message
     require_local_message(session, item_id)
     from app.followup_ai import current_request
-    return current_request(session, application_id, item_id, settings)
+    return current_request(session, application_id, item_id, settings, library_document_ids=library_document_ids)
 
 
 def resolved_message(session: Session, application_id: str, item_id: str, settings: Settings) -> dict:

@@ -1,5 +1,7 @@
 # Application Tracker
 
+Version **0.14.1** improves mailbox matching and sent-mail reconciliation, adds durable recipient investigations, and introduces a reusable document library for reviewed AI tailoring. Application lists, filters, navigation and phone layouts have also been refined. See [CHANGELOG.md](CHANGELOG.md), [docs/MAIL_SYNC.md](docs/MAIL_SYNC.md) and [docs/RECIPIENT_RESEARCH.md](docs/RECIPIENT_RESEARCH.md) for details.
+
 Cross-platform candidate builds and protected release setup are documented in
 [docs/RELEASING.md](docs/RELEASING.md). See [docs/UPGRADING.md](docs/UPGRADING.md)
 for opt-in installation upgrades, platform data paths and backup/rollback.
@@ -119,7 +121,7 @@ Relative data paths resolve against the project root, regardless of the terminal
 `GET /api/health` checks the live database connection and returns:
 
 ```json
-{"status":"ok","version":"0.13.0","database":"connected"}
+{"status":"ok","version":"0.14.1","database":"connected"}
 ```
 
 It returns HTTP 503 if the database query fails. The Settings page checks on load and when **Check again** is clicked, with a five-second timeout. It clears stale version/database values on a failed check. Continuous polling is not part of this release.
@@ -171,7 +173,7 @@ Settings now includes **General · Follow-ups**: one default subject/message tem
 
 Every eligible application created by the UI or an agent immediately gets a prepared message in the same transaction. Its first due date uses the original application date plus the saved delay at the saved local reminder time, including daylight-saving changes. The **Follow-ups** view is the canonical queue; dashboard and application rows link directly to its editor. Copy subject/message into your own mail client, **Mark ready** after review, send there, then **Record already sent** with the actual time. Copying and Ready never record a send. Phone-only follow-ups record completed calls instead.
 
-Message edits invalidate Ready approval. Revision checks reject conflicting saves without overwriting newer text. Saved messages retain their original text when settings or application data changes: preview refreshed variables or the latest template and explicitly apply the replacement. Language and tone are editing/AI preferences, not automatic translation. Per-job preferences and per-message instructions travel with **Copy AI instructions** and the authenticated agent tools. Notes can record replies without a mailbox connection.
+Message edits invalidate Ready approval. Revision checks reject conflicting saves without overwriting newer text. Saved messages retain their original text when settings or application data changes: preview refreshed variables or the latest template and explicitly apply the replacement. Language and tone are editing/AI preferences, not automatic translation. Per-job preferences and per-message instructions travel with **Copy tailoring request** and the authenticated agent tools. Notes can record replies without a mailbox connection.
 
 Snooze delays a reminder, reschedule changes the due date, pause affects the application's reminders, and archive retains message history. A confirmed automatic send prepares the next message up to the configured limit. Correcting its timestamp updates an untouched successor; undo removes an untouched successor. An edited successor must be archived before reopening the earlier send so its content is preserved.
 
@@ -181,9 +183,17 @@ Migration `0016_prepared_followups` maps legacy PENDING/DRAFTED to PREPARED, pre
 
 General follow-up settings also include **Review as possibly unsuccessful after this many unanswered follow-ups**, default **3**; **0** disables it. Only follow-ups recorded as SENT (including completed calls) count. Applications remain open with no outcome change; the Follow-ups queue and application work show a review warning. A new note explicitly marked as an employer reply resets the count from the time it is recorded. Generic notes do not imply a reply. Interview, closed and deleted applications are excluded. Raising the threshold or reopening a sent follow-up recalculates the warning immediately. This threshold is independent of the automatic suggestion limit (existing default 2); increase that limit or create additional follow-ups manually when needed.
 
-**Copy AI instructions** exports a vendor-independent version 2 request with rendered content, all variable context and registry, notes, mailbox reference, saved template revision, global/job/message preferences, allowed action and a context-specific operation ID. Codex and Claude can consume the same JSON with their own mailbox tools. The optional tracker-owned Google connection offers shared mailbox search/read and explicit drafts; it never sends mail. **Write to draft** explicitly queues mailbox drafting for a recently active agent with read/draft/tasks permissions. Refresh `get_followup_request` before any external write and report with `report_followup_result`; a mailbox reference completes only the draft task. Human Ready approval and actual Sent recording are separate.
+**Copy tailoring request** exports a vendor-independent version 2 request with rendered content, all variable context and registry, notes, mailbox reference, saved template revision, global/job/message preferences, allowed action and a context-specific operation ID. Codex and Claude can consume the same JSON with their own mailbox tools. The optional tracker-owned Google connection offers shared mailbox search/read and explicit drafts; it never sends mail. **Write to draft** explicitly queues mailbox drafting for a recently active agent with read/draft/tasks permissions. Refresh `get_followup_request` before any external write and report with `report_followup_result`; a mailbox reference completes only the draft task. Human Ready approval and actual Sent recording are separate.
 
 Results distinguish `revised_message`, `mailbox_draft_created`, `skipped`, `needs_clarification` and `failure`. Agents report through authenticated REST `/api/agent/tools/report_followup_result` or the MCP tool with `{application_id, followup_id, result}`. The result requires the request's `operation_id` and `expected_revision`; revisions accept subject/body, drafts require `draft_reference`, other outcomes require explanatory `details`. A failed, skipped or blocked draft task stops for review rather than silently retrying. Without tracker tool access, paste result JSON into **AI results and mailbox drafts → Import AI result**. Never paste credentials into requests or messages.
+
+In the follow-up editor, **Craft with agent → Generate with AI** uses a connected ChatGPT account or Claude API key and a selected available model. The provider receives the saved application details, recent notes, prepared message, preferences, readable CV/cover-letter text and up to five explicitly linked Gmail messages when readable; provider usage limits or charges can apply. The dialog lists application documents and their availability, and accepts optional instructions for this request. Those instructions are also included when you copy a tailoring request for an external agent. The response is an editable preview and only replaces the saved message after **Apply generated message**. The operation checks message and evidence revisions before and after generation and when applying. No email is sent. Linked postings and documents are not fetched automatically.
+
+Use **Documents** in the workspace sidebar to upload, download, and remove reusable CVs and motivation letters. The library accepts PDF, DOCX, UTF-8 text and Markdown up to 20 MiB per file. Image-only or password-protected files can be stored and downloaded; upload a copy with readable text to use them for tailoring.
+
+In **Craft with agent → Documents for this follow-up**, choose up to two library files for **Generate with AI** or **Copy tailoring request**. The tracker shares extracted text from the selected files when you take either action. Application attachments are still included and take priority if evidence differs. **Documents → General CV** and **Settings → Follow-ups → General CV** manage the same file. It is used unless you select a library CV. Library files and extracted text are included in workspace backups and stay out of compact device sync. Removing a selected document invalidates outstanding AI previews that used it.
+
+The tailoring request includes the saved job description and requirements, plus extracted text from up to six attached CVs and cover letters, including the latest of each type when available (PDF, DOCX, UTF-8 text or Markdown). Each document is limited to 20,000 characters and PDFs to 30 pages; the request identifies truncation, missing files, unsupported formats, encrypted or image-only files and linked references. **Check tailoring sources** shows availability before copying. The tracker does not fetch links; an assistant with access can inspect them, or the user can provide their contents. Copying shares the extracted private document text with the receiving assistant. The assistant is asked to start with the prepared message, ground tailored claims in available evidence, and return the result for review. Without accessible evidence the generic message remains usable. A queued mailbox draft uses only the saved message and does not store extracted document text.
 
 Human routes under `/api/applications/{application_id}/followups/{followup_id}` expose `GET /ai-request`, `GET /ai-results` and `POST /ai-results`. Replaying an identical result returns the recorded result without repeating edits; a different result for that operation returns 409. Changes to message revision, approval, job data, notes or general settings invalidate an old request. Closure, archiving and Sent prevent fresh result acceptance. Result reporting and revised-content audit records commit together under the database write lock. If a stale report refers to an external draft, review/reconcile that existing draft before requesting another write. Result history remains separate from Prepared/Ready/Sent. The optional unattended runner is Phase 8 and is not included here.
 
@@ -216,6 +226,10 @@ On startup, the former `recipient-web-cache.sqlite3` cache is converted offline 
 Human report routes: `GET /api/recipients/pages?application_id={id}&page=1&page_size=20` (omit the application for all reports), and `GET /api/recipients/pages/{report_id}?application_id={id}`. Fetch accepts optional JSON `{"refresh_pages": true}`; omitting it reuses reports. Application create/update accepts `recipient_page_limit: 1..100` or `null`.
 
 Matching REST agent operations (`/api/agent/tools/`) and MCP tools: `get_recipient_settings`, `update_recipient_settings`, `get_recipient_research`, `queue_recipient_research`, `list_recipient_page_reports`, `get_recipient_page_report`. Reads require read permission; updates/queueing require edit permission. Global updates take `recipient_page_limit` plus `expected_revision` and preserve other settings. Per-application overrides use `update_application`. Queueing takes `application_id` and optional `refresh_pages`; the tracker backend must be running to execute jobs. These tools do not send messages.
+
+**Agent investigation handoff:** crawler runs with no usable verified contact automatically save their evidence into a durable investigation queue, including runs that found only unverified leads. Connected agents can list/get/claim investigations, inspect sources or scoped application mail, and return evidence-backed findings through the shared REST/MCP tools. Two investigations can run concurrently with bounded leases, page/search budgets and retries. Existing pause/priority controls apply to this stage too. The recipient panel distinguishes waiting, investigating, verified findings, portal-only results and unresolved/provider/auth blockers. The default runtime waits for a real connected agent; hosts can optionally inject a background investigator. Findings remain suggestions for human review. See [docs/RECIPIENT_RESEARCH.md](docs/RECIPIENT_RESEARCH.md) for the tool contract, lifecycle and connection requirements.
+
+The optional `RECIPIENT_INVESTIGATOR=codex` consumer uses an installed Codex client's existing ChatGPT sign-in and configured model. It exposes only bounded research tools and reports its actual connection in the Recipients view. It processes only ended, current crawler runs with no usable recipient; active, paused, stale, selected or already contacted work is excluded. The default is off; no API key or automatic paid-provider fallback is used. A standalone two-application runner supports explicitly scoped operational validation; see the research guide above.
 
 | Endpoint | Behavior |
 | --- | --- |
@@ -369,6 +383,8 @@ The Docker Compose stack now targets hosted access: Caddy publishes HTTPS, the t
 
 ## Verify
 
+For module ownership and reusable session boundaries, see [the code map](docs/ARCHITECTURE.md).
+
 For feature segments and automatic selection from edited files, see [TESTING.md](TESTING.md).
 
 ```powershell
@@ -385,9 +401,11 @@ Manual checks:
 3. Create and update an application through the agent REST path or MCP while the Applications page remains open. Confirm its table updates without a browser reload.
 4. Regenerate the token; confirm the previous token receives HTTP 401 or an MCP tool error immediately.
 5. Confirm an agent delete operation is unavailable, and the Settings page never shows the old token again.
-6. Expand **System status** and confirm backend version **0.13.0** and **SQLite · Connected**.
+6. Expand **System status** and confirm backend version **0.14.1** and **SQLite · Connected**.
 
 The 0.9 agent-token flow remains available but has not been activated in the user's database. The Python test client emits one upstream deprecation warning from Starlette; tests pass.
 
 
 The v0.7 job-posting evaluation and bound company-site profiles are documented in [the benchmark report](docs/toolbox-v0.7/report.md). These profiles are opt-in library inputs; recipient research retains its existing workflow. The vendored cooldown regression disables search explicitly so its mocked seed-page test stays offline. Remaining upstream matching limitations are recorded in the report.
+
+In **Settings → Follow-ups**, **Improve template with AI** previews a reusable default using the current template, preferences and readable General CV. Apply the preview and save general settings to keep it; existing follow-ups are unchanged.

@@ -11,6 +11,8 @@ import { trackerPreset } from './settings/primePreset'
 import { loadAppearance } from './settings/appearanceStore'
 import 'primeicons/primeicons.css'
 import './styles/theme.css'
+import './styles/workspace.css'
+import './styles/content.css'
 
 loadAppearance()
 loadLocale()

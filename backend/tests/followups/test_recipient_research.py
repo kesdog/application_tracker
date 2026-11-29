@@ -24,6 +24,9 @@ class FakeWeb:
     async def search(self, *args, **kwargs):
         return {'results': [], 'outcome': 'empty'}
 
+    async def discover_job(self, *args, **kwargs):
+        return {'completion': 'complete', 'matches': []}
+
     async def crawl(self, url, **kwargs):
         self.crawled.append(url)
         self.options.append(kwargs)
@@ -53,9 +56,101 @@ def test_structured_ranked_evidence_is_preserved_and_generic_mailbox_is_a_fallba
     assert recruiter['search_provenance'][0]['url'] == recruiter['source_url']
     assert general['contact_priority']['recommended_action'] == 'verify_recruitment_purpose'
     assert general['deliverability'] == 'not_checked' and general['personal_ownership'] == 'unknown'
+    assert recruiter['requires_review']  # Recruiting purpose does not confirm employer identity.
+    assert result['diagnostics']['stages']['contact_purpose'] == {'verified': 0, 'unverified': 2}
     assert web.search_options[0]['continue_for_contacts'] is True
     assert web.options[0]['max_tokens'] == 14000
     assert web.options[0]['contacts'] and web.options[0]['structured'] and web.options[0]['mode'] == 'auto'
+
+
+def test_existing_vacancy_and_its_links_precede_public_search():
+    events=[]
+
+    class OrderedWeb(FakeWeb):
+        async def search_with_fallback(self, *args, **kwargs):
+            events.append('search')
+            return await super().search_with_fallback(*args, **kwargs)
+
+        async def crawl(self, url, **kwargs):
+            events.append(url)
+            return await super().crawl(url, **kwargs)
+
+    vacancy='https://example.com/jobs/exact'
+    careers='https://example.com/careers'
+    web=OrderedWeb({vacancy:page('<p>Example Engineer</p>',vacancy,fields={'contact_links':[careers]}),
+                    careers:page('<p>Recruitment: jobs@employer.test</p>',careers)})
+    discover(web,job_url=vacancy)
+    assert events[:3] == [vacancy, careers, 'search']
+
+
+def test_verified_application_reply_precedes_and_avoids_public_research():
+    from app.recipient_mail import message_candidates
+
+    class Mail:
+        def discover(self, context):
+            candidates, outcome=message_candidates({'id':'abc123', 'headers':[
+                {'name':'From','value':'Acme <team@acme.teamtailor-mail.com>'},
+                {'name':'Subject','value':'Acme Software Engineer application'}],
+                'content':'Thank you for your Software Engineer application to Acme.'}, context)
+            return {'candidates':candidates, 'attempts':[{'outcome':outcome}]}
+
+    researcher=PublicRecipientResearch.__new__(PublicRecipientResearch)
+    researcher.web=FakeWeb()
+    researcher.mail_research=Mail()
+    result=asyncio.run(researcher.discover({'company':'Acme','job_title':'Software Engineer','job_url':'https://acme.com/jobs/1'}))
+    assert result['candidates'][0]['email'] == 'team@acme.teamtailor-mail.com'
+    assert result['candidates'][0]['reply_header'] == 'From'
+    assert result['diagnostics']['stages']['contact_purpose']['verified'] == 1
+    assert not researcher.web.crawled and not researcher.web.search_options
+
+
+def test_confirmed_mail_trail_follows_employer_before_search_and_returns_published_cv_channel(tmp_path):
+    from types import SimpleNamespace
+    from webtoolbox.cache import SQLiteCache
+    from webtoolbox.core import _key
+    from app.recipient_reports import SearchOnlyCache
+    employer = 'https://northstar-demo.com/'
+    vacancy = 'https://www.iscod.fr/offres-emploi-en-alternance/alternance-engineer'
+    html = '<title>Northstar Demo careers</title><p>Northstar Demo: Send your CV to <a href="mailto:jobs@northstar-demo.com">jobs@northstar-demo.com</a></p>'
+
+    class TrailWeb(FakeWeb):
+        def __init__(self):
+            super().__init__()
+            self.cache = SearchOnlyCache(SQLiteCache(tmp_path/'trail-search.sqlite3'))
+        async def crawl(self, url, **kwargs):
+            self.crawled.append(url)
+            if url == vacancy:
+                return {'url': url, 'outcome': 'blocked', 'candidates': []}
+            assert url == employer
+            self.cache.set(_key('page', url, 'auto'), {'html': html, 'final_url': url}, 60)
+            return {'url': url, 'outcome': 'results', 'text': 'Northstar Demo careers',
+                'title': 'Northstar Demo careers', 'candidates': merge_and_rank(extract_contacts(html, url))}
+
+    researcher = PublicRecipientResearch.__new__(PublicRecipientResearch)
+    researcher.web = TrailWeb()
+    researcher.mail_research = SimpleNamespace(discover=lambda _: {'candidates': [], 'attempts': [],
+        'trail': {'employer_url': employer, 'employer_context': {'company': 'Northstar Demo',
+            'domain': 'northstar-demo.com', 'status': 'confirmed',
+            'evidence_source': 'application_partner_website', 'evidence_url': 'gmail:abc123'}}})
+    result = asyncio.run(researcher.discover({'company': 'Northstar Demo', 'job_title': 'Engineer', 'job_url': vacancy}))
+    assert researcher.web.crawled == [vacancy, employer]
+    assert not researcher.web.search_options
+    candidate = result['candidates'][0]
+    assert candidate['email'] == 'jobs@northstar-demo.com'
+    assert candidate['company_match'] == 'confirmed' and not candidate['requires_review']
+    assert candidate['recruitment_instructions_confirmed']
+
+
+def test_extraction_exception_keeps_its_stage_and_type_instead_of_becoming_no_results():
+    class Broken(FakeWeb):
+        async def crawl(self, url, **kwargs):
+            raise AttributeError('private implementation detail')
+
+    result=discover(Broken())
+    assert result['outcome'] == 'FAILED'
+    assert result['diagnostics']['stages']['page_access_extraction']['errors'] == ['AttributeError']
+    assert result['diagnostics']['pages'][0]['outcome'] == 'extraction_error'
+    assert 'private' not in str(result)
 
 
 def test_conflicting_mailbox_purposes_are_merged_before_recommendations():
@@ -98,6 +193,37 @@ def test_saved_vacancy_is_crawled_and_supplied_as_context_without_following_othe
     assert web.crawled[0] == vacancy
     assert all(option['vacancy_url'] == vacancy for option in web.options)
     assert not any('unrelated.com' in url or 'bing.com' in url for url in web.crawled)
+
+
+def test_missing_posting_uses_source_specific_queries_and_marks_candidate_for_review():
+    vacancy = 'https://fr.indeed.fr/viewjob?jk=abcdef1234567890'
+    class PostingWeb(FakeWeb):
+        async def discover_job(self, company, title, **kwargs):
+            self.posting_options = kwargs
+            return {'completion': 'complete', 'matches': [{'posting_url': vacancy,
+                'title': title, 'company': company, 'match': {'status': 'likely_match', 'hard_conflicts': []}}]}
+    web = PostingWeb({vacancy: page('<p>Recruitment: jobs@employer.test</p>', vacancy, title='Example Engineer')})
+    result = discover(web, source='INDEED', contract_type='CDI')
+    assert web.posting_options['keyword_profile']['job_queries'][0].startswith('site:indeed.fr ')
+    assert web.posting_options['contract_type'] == 'CDI'
+    assert result['posting_search']['matches'][0]['posting_url'] == vacancy
+    assert web.crawled[0] == vacancy
+    assert result['candidates'][0]['requires_review']
+    assert result['candidates'][0]['vacancy_match'] == 'unknown'
+
+
+def test_linkedin_discovery_uses_linkedin_filter_and_rejects_conflicting_match():
+    class PostingWeb(FakeWeb):
+        async def discover_job(self, company, title, **kwargs):
+            self.posting_options = kwargs
+            return {'completion': 'complete', 'matches': [
+                {'posting_url': 'https://www.linkedin.com/jobs/view/123456789/',
+                 'match': {'status': 'likely_match', 'hard_conflicts': ['location_mismatch']}}]}
+    web = PostingWeb()
+    result = discover(web, source='LINKEDIN')
+    assert web.posting_options['keyword_profile']['job_queries'][0].startswith('site:linkedin.com ')
+    assert result['posting_search']['matches'] == []
+    assert not any('linkedin.com/jobs/view' in url for url in web.crawled)
 
 
 def test_cancellation_propagates_to_release_tracker_lease():

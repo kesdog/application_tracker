@@ -19,12 +19,16 @@ import { getAgentConnectionInfo, getAgentSettings, getHealth, getIntegrationStat
 
 const settingsTab = ref('appearance')
 const selectedProvider = ref('')
+const openMailReview = ref(false)
+const openPublicity = ref(false)
 function readCategory() {
   const query = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
   const requested = query.get('tab')
   const provider = query.get('provider')
   selectedProvider.value = provider === 'chatgpt' || provider === 'claude' ? provider : ''
-  if (requested && ['appearance', 'followups', 'connections', 'phone', 'data', 'agent'].includes(requested)) settingsTab.value = requested
+  openPublicity.value = requested === 'data' && query.get('review') === 'publicity'
+  openMailReview.value = requested === 'data' && (query.get('review') === 'mail' || openPublicity.value)
+  settingsTab.value = requested && ['appearance', 'followups', 'connections', 'phone', 'data', 'agent'].includes(requested) ? requested : 'appearance'
 }
 readCategory()
 const settings = ref<AgentSettings | null>(null)
@@ -84,8 +88,7 @@ onUnmounted(() => window.removeEventListener('hashchange', readCategory))
 
 <template>
   <section aria-labelledby="agent-settings-title">
-    <h2 id="agent-settings-title">{{ t("Settings") }}</h2>
-    <p class="intro">{{ t("Choose a category to adjust your workspace.") }}</p>
+    <h2 id="agent-settings-title" class="sr-only">{{ t("Settings") }}</h2>
     <PageTabs v-model="settingsTab" :label="t('Settings categories')" :tabs="[
       { value: 'appearance', get label() { return t('Appearance') }, icon: 'pi-palette' },
       { value: 'followups', get label() { return t('Follow-ups') }, icon: 'pi-envelope' },
@@ -97,9 +100,8 @@ onUnmounted(() => window.removeEventListener('hashchange', readCategory))
       <template #appearance><LanguageSettings /><AppearanceSettings /></template>
       <template #followups><FollowUpSettings /></template>
       <template #phone><PhoneSetup /><details class="panel"><summary>{{ t("Phone reminders") }}</summary><PhoneNotifications /></details><details class="panel"><summary>{{ t("Install on your phone") }}</summary><PhoneInstallation /></details></template>
-      <template #data><WorkspaceData /></template>
+      <template #data><WorkspaceData :open-mail-review="openMailReview" :open-publicity="openPublicity" /></template>
       <template #agent>
-    <p class="hint">{{ t("Create a token for an external agent, then choose what it can do. Agents cannot delete applications.") }}</p>
     <p v-if="loading" role="status">{{ t("Loading agent settings…") }}</p><p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p>
     <template v-if="settings">
       <section class="panel"><h3>{{ t("Access token") }}</h3><p>{{ settings.configured ? t("An agent token is configured.") : t("No agent token has been created.") }}</p>
@@ -107,7 +109,7 @@ onUnmounted(() => window.removeEventListener('hashchange', readCategory))
         <p v-if="settings.configured" class="hint" role="note">{{ t("Regenerating immediately disconnects every client using this token, including ChatGPT and Claude. Reconfigure both clients with the new token.") }}</p>
         <div v-if="token" class="token-box"><label for="agent-token">{{ t("New token — shown once") }}</label><Textarea class="at-form-control" id="agent-token" :value="token" readonly rows="3" @focus="($event.target as HTMLTextAreaElement).select()"></Textarea><p>{{ t("Copy it into your agent's secure configuration. This page does not store the plaintext token.") }}</p></div>
       </section>
-      <details class="panel"><summary>{{ t("Agent permissions") }}</summary><form @submit.prevent="save"><p class="hint">{{ t("Changes apply to REST and MCP calls immediately.") }}</p>
+      <details class="panel"><summary>{{ t("Agent permissions") }}</summary><form @submit.prevent="save"><p class="hint">{{ t("Changes apply to REST and MCP calls immediately. Agents cannot delete applications.") }}</p>
         <label v-for="item in labels" :key="item.key" class="permission"><input v-model="permissions[item.key]" type="checkbox" :disabled="saving || !settings.configured" /><span><strong>{{ messageText(String((item.label) ?? '')) }}</strong><small>{{ messageText(String((item.help) ?? '')) }}</small></span></label>
         <Button class="primary" type="submit" :disabled="saving || !settings.configured">{{ t("Save permissions") }}</Button>
       </form></details>
@@ -115,6 +117,7 @@ onUnmounted(() => window.removeEventListener('hashchange', readCategory))
     <details class="panel" :open="Boolean(selectedProvider)"><summary>{{ t("Agent connection help") }}</summary>
       <dl class="connection-list"><div><dt>{{ t("Local MCP / stdio") }}</dt><dd><code>{{ connectionInfo?.local_mcp_command ?? 'Unavailable' }}</code></dd></div><div><dt>{{ t("Agent REST API") }}</dt><dd><code>{{ connectionInfo?.rest_endpoint ?? 'Unavailable' }}</code></dd></div><div><dt>{{ t("Remote MCP / Streamable HTTP") }}</dt><dd v-if="connectionInfo?.remote_mcp_endpoint"><code>{{ connectionInfo.remote_mcp_endpoint }}</code></dd><dd v-else>{{ t("Not enabled. Set") }} <code>MCP_TRANSPORT=streamable-http</code> {{ t("to expose the configured loopback endpoint.") }}</dd></div></dl>
       <p class="hint">{{ t("Remote MCP uses the same bearer token and permissions as REST. Keep it private: use TLS and network access controls before exposing it beyond your machine.") }}</p>
+      <p>{{ t("ChatGPT sign-in enables AI generation in this app. To let ChatGPT or Codex manage tracker records, connect the MCP endpoint with the agent bearer token above. ChatGPT sign-in tokens cannot authenticate to the tracker.") }}</p>
       <details :open="selectedProvider === 'chatgpt'"><summary>{{ t("ChatGPT / Codex connection") }}</summary><p>{{ t("For local Codex, start") }} <code>application-tracker-mcp</code> {{ t("with") }} <code>APPLICATION_TRACKER_AGENT_TOKEN</code> {{ t("in its protected environment. Use the same workspace data directory and token as Claude. For ChatGPT, validate a Secure MCP Tunnel or secured HTTPS connection in your workspace; remote availability and write actions depend on the client environment.") }}</p></details>
       <details :open="selectedProvider === 'claude'"><summary>{{ t("Claude / Claude Code connection") }}</summary><p>{{ t("For local Claude Code, use the same stdio command and") }} <code>APPLICATION_TRACKER_AGENT_TOKEN</code>{{ t(". Claude remote connectors need a secured HTTPS endpoint reachable from Anthropic. Verify its authentication flow before connecting; no second tracker identity or Google consent is needed.") }}</p></details>
       <p class="hint">{{ t("See AGENT_CONNECTIONS.md for configuration templates and a connection test checklist. Client connections are unverified until tested in your environment. Conflicting agent edits require review. No inference API keys are required by the tracker.") }}</p>
