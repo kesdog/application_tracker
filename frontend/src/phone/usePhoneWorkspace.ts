@@ -17,6 +17,8 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
   const clientId = ref(import.meta.env.VITE_PHONE_GOOGLE_CLIENT_ID ?? '')
   let runtime = createRuntime(store, clientId.value), configuredClient = clientId.value
   const paired = ref(false), unlocked = ref(false), connected = ref(false), email = ref(''), busy = ref(false), syncing = ref(false), ready = ref(false)
+  const localOnly = ref(false), localSetup = ref(false)
+  const androidShell = navigator.userAgent.includes('ApplicationTrackerAndroid/1')
   const supported = ref(true)
   const recovery = ref(incoming?.recovery ?? ''), passphrase = ref(''), confirmation = ref(''), error = ref(props.pairingError ?? ''), notice = ref(''), records = ref<RecordState[]>([])
   incoming = undefined
@@ -89,6 +91,15 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
       await runtime.engine.sync(true); await refresh(); notice.value = 'Phone connected. Two-way sync is ready.'
     } finally { passphrase.value = ''; confirmation.value = '' }
   }) }
+  function createLocal() { return perform(async () => {
+    try {
+      if (passphrase.value !== confirmation.value) throw new Error('The unlock passphrases do not match.')
+      await runtime.engine.createLocal(passphrase.value)
+      localOnly.value = true; localSetup.value = false; await refresh(); activity()
+      notice.value = 'Local workspace created. Your records stay on this device.'
+      navigator.storage?.persist?.().catch(() => false)
+    } finally { passphrase.value = ''; confirmation.value = '' }
+  }) }
   function unlock() { return perform(async () => {
     try { await runtime.engine.unlock(passphrase.value); await refresh(); activity(); notice.value = 'Unlocked locally. You can edit offline.' }
     finally { passphrase.value = '' }
@@ -145,17 +156,18 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
   }
   function setDate(field: string, event: Event) { const value = (event.target as HTMLInputElement).value; draft.value[field] = value ? new Date(value).toISOString() : null }
   watch(() => [draft.value.status, draft.value.sent_at], () => { reviewed.value = false })
-  function shellStatus() { ready.value = navigator.serviceWorker?.controller?.scriptURL.endsWith('/phone/sw.js') ?? false }
+  function shellStatus() { ready.value = androidShell || (navigator.serviceWorker?.controller?.scriptURL.endsWith('/phone/sw.js') ?? false) }
   onMounted(async () => {
     if (!window.isSecureContext || !globalThis.indexedDB || !globalThis.crypto?.subtle || !globalThis.CompressionStream || !globalThis.DecompressionStream) {
       supported.value = false; error.value = 'This phone app needs HTTPS, IndexedDB, Web Crypto and gzip streams. Open it in a current Android Chrome or iPhone Safari browser with browser storage enabled.'; return
     }
     try {
-      const meta = await store.metadata(); if (meta) { recovery.value = ''; scanned.value = false; clientId.value = meta.clientId; configuredClient = meta.clientId; email.value = meta.email; accountHint.value = meta.email; runtime = createRuntime(store, meta.clientId) }
+      const meta = await store.metadata(); if (meta) { recovery.value = ''; scanned.value = false; localOnly.value = !meta.subject; clientId.value = meta.clientId; configuredClient = meta.clientId; email.value = meta.email; accountHint.value = meta.email; runtime = createRuntime(store, meta.clientId) }
       await refresh(); if (props.pairingError) error.value = props.pairingError
-      if ('serviceWorker' in navigator) { navigator.serviceWorker.addEventListener('controllerchange', shellStatus); await navigator.serviceWorker.register('/phone/sw.js', { scope: '/phone/' }); shellStatus() }
+      if (androidShell) ready.value = true
+      else if ('serviceWorker' in navigator) { navigator.serviceWorker.addEventListener('controllerchange', shellStatus); await navigator.serviceWorker.register('/phone/sw.js', { scope: '/phone/' }); shellStatus() }
     } catch (reason) { error.value = message(reason) }
-    if (navigator.onLine) void runtime.preload().catch(() => {})
+    if (navigator.onLine && !androidShell) void runtime.preload().catch(() => {})
     window.addEventListener('online', resumed); window.addEventListener('pagehide', lock); window.addEventListener('pageshow', shellStatus)
     document.addEventListener('visibilitychange', resumed); document.addEventListener('pointerdown', activity); document.addEventListener('keydown', activity)
     poll = setInterval(resumed, 5 * 60_000)
@@ -168,11 +180,11 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
   })
 
   return {
-    scanned, accountHint, clientId, paired, unlocked, connected, email,
+    scanned, accountHint, clientId, paired, unlocked, connected, email, localOnly, localSetup, androidShell,
   busy, syncing, ready, supported, recovery, passphrase, confirmation, error, notice,
   pending, conflicts, lastSuccess, selected, entity, draft, editing, reviewed,
   resolutions, confirmed, applications, visible, reviews, entityLabels,
-  refresh, perform, lock, connect, pair, connectAndPair, unlock, sync,
+  refresh, perform, lock, connect, pair, connectAndPair, createLocal, unlock, sync,
   newRecord, edit, save, resolutionKey, resolve, selectResolution, title,
   setOptional, localDate, setDate
   }

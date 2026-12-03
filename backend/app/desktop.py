@@ -66,7 +66,11 @@ class LoopbackHost:
             # Reserve the port before running migrations or starting schedulers.
             self.listener.bind(('127.0.0.1', self.settings.app_port))
             self.listener.listen(128)
-            self.server = uvicorn.Server(uvicorn.Config(create_app(self.settings), host='127.0.0.1',
+            application = create_app(self.settings)
+            from app.desktop_updates import DesktopUpdates, update_router
+            self.updates = DesktopUpdates(self.settings, lambda: setattr(self.server, 'should_exit', True))
+            application.include_router(update_router(self.updates, self.address))
+            self.server = uvicorn.Server(uvicorn.Config(application, host='127.0.0.1',
                 port=self.settings.app_port, log_level=self.settings.log_level, log_config=None))
             self.thread = threading.Thread(target=self.server.run, kwargs={'sockets': [self.listener]}, name='tracker-api', daemon=True)
             self.thread.start()
@@ -76,6 +80,8 @@ class LoopbackHost:
                 time.sleep(0.1)
             if not self.server.started:
                 raise RuntimeError(f'The local server could not start on {self.address}')
+            if os.environ.get('APP_DESKTOP_SMOKE') != '1' and os.environ.get('APP_DESKTOP_HEADLESS') != '1':
+                self.updates.start()
             return self
         except BaseException:
             self.__exit__(None, None, None)

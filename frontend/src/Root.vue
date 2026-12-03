@@ -3,6 +3,8 @@ import { t, messageText, errorText } from './i18n'
 
 import { onMounted, ref, watch } from 'vue'
 import App from './App.vue'
+import UpdateNotice from './updates/UpdateNotice.vue'
+const desktopHost = document.querySelector('meta[name="tracker-client"][content="desktop"]') !== null
 import WelcomeExperience from './components/welcome/WelcomeExperience.vue'
 import ProviderSignIn from './components/auth/ProviderSignIn.vue'
 import { browserSession, workspaceLogin } from './auth'
@@ -30,6 +32,7 @@ watch(() => humanSession.authenticated, () => { googleBusy.value = false })
 </script>
 
 <template>
+  <UpdateNotice v-if="desktopHost" client="desktop" />
   <template v-if="humanSession.loaded && humanSession.authenticated"><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><App :hosted="humanSession.enabled" @signout="logout" @open-guide="welcome?.openGuide()" @open-legal="document => welcome?.openLegal(document)" /></template>
   <main v-else class="sign-in"><section><div class="mark" aria-hidden="true">{{ t("AT") }}</div><h1>{{ t("Application Tracker") }}</h1><p v-if="humanSession.checking" role="status">{{ t("Connecting to your workspace…") }}</p>
     <template v-else><p v-if="humanSession.error" class="auth-error" role="alert">{{ errorText(String((humanSession.error) ?? '')) }}</p><template v-if="humanSession.loaded"><h2>{{ t("Sign in to your workspace") }}</h2><ProviderSignIn :disabled="busy" @busy="googleBusy = $event" /><form @submit.prevent="login"><p class="password-caption">{{ t("Or use your workspace password") }}</p><label for="workspace-password">{{ t("Password") }}</label><input id="workspace-password" v-model="password" type="password" autocomplete="current-password" maxlength="1024" required :disabled="busy || googleBusy" /><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><button type="submit" :disabled="busy || googleBusy || !password">{{ busy ? t("Signing in…") : t("Sign in") }}</button></form></template><button v-else type="button" @click="checkHumanSession">{{ t("Try again") }}</button></template>

@@ -8,7 +8,7 @@ import { fixture } from './support'
 import { setLocale } from '../../src/i18n'
 const model = vi.hoisted(() => ({ paired: true, unlocked: false, rows: [] as RecordState[], connected: false,
   auth: { connect: vi.fn(), clear: vi.fn(), identity: vi.fn() },
-  engine: { status: vi.fn(), records: vi.fn(), pair: vi.fn(), unlock: vi.fn(), edit: vi.fn(), lock: vi.fn(), sync: vi.fn(), syncing: false, get unlocked() { return model.unlocked } },
+  engine: { status: vi.fn(), records: vi.fn(), pair: vi.fn(), createLocal: vi.fn(), unlock: vi.fn(), edit: vi.fn(), lock: vi.fn(), sync: vi.fn(), syncing: false, get unlocked() { return model.unlocked } },
 }))
 vi.mock('../../src/phone/runtime', () => ({ createRuntime: () => ({ auth: model.auth, engine: model.engine, preload: async () => {} }) }))
 vi.mock('../../src/phone/core/auth', async original => ({ ...await original<typeof import('../../src/phone/core/auth')>(), loadGoogleOAuth: vi.fn().mockResolvedValue({}) }))
@@ -23,6 +23,7 @@ beforeEach(() => {
   model.engine.unlock.mockImplementation(async () => { model.unlocked = true })
   model.engine.lock.mockImplementation(() => { model.unlocked = false })
   model.engine.pair.mockImplementation(async () => { model.paired = true; model.unlocked = true })
+  model.engine.createLocal.mockImplementation(async () => { model.paired = true; model.unlocked = true })
   model.auth.identity.mockImplementation(() => model.connected ? { subject: fixture.crypto.subject, email: 'synthetic@example.invalid' } : undefined)
   model.auth.connect.mockImplementation(async () => { model.connected = true; return model.auth.identity() })
   model.auth.clear.mockImplementation(() => { model.connected = false })
@@ -33,6 +34,22 @@ function application(reason: string | null = null): RecordState {
   const result = fixture.cases.find((sample: any) => sample.name === (reason ? 'competing' : 'root')).expected
   return { ...result, candidate: result.state, appliedHeads: [fixture.crypto.batch.mutations[0].event_id], id: 'application:' + fixture.crypto.batch.mutations[0].entity_id, entity: 'application', entityId: fixture.crypto.batch.mutations[0].entity_id, reason }
 }
+
+it('creates a local workspace without connecting Google and explains its limitations', async () => {
+  model.paired = false
+  vi.spyOn(IndexedReplicaStore.prototype, 'metadata').mockResolvedValue(undefined)
+  const wrapper = mount(PhoneApp); await flushPromises()
+  expect(wrapper.text()).toContain('There is no backup yet')
+  await button(wrapper, 'Create local workspace').trigger('click')
+  const form = wrapper.findAll('form')[0]!
+  const inputs = form.findAll('input[type=password]')
+  await inputs[0]!.setValue('only a synthetic passphrase'); await inputs[1]!.setValue('only a synthetic passphrase')
+  await form.trigger('submit'); await flushPromises()
+  expect(model.engine.createLocal).toHaveBeenCalledWith('only a synthetic passphrase')
+  expect(model.auth.connect).not.toHaveBeenCalled()
+  expect(wrapper.text()).toContain('Desktop sync and migration are not available yet')
+  expect(wrapper.text()).not.toContain('Connect and sync')
+})
 
 it('unlocks cached records without Google and clears sensitive views on lock', async () => {
   model.rows = [application()]

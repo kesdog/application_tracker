@@ -2,8 +2,9 @@
 
 The required `release-gate` check calls `ci.yml` on every PR and main push. It
 runs the hashed Python/frozen pnpm environment, full offline suite, installed
-distribution smoke and native PyInstaller smoke on Windows 2022, Ubuntu 24.04,
-macOS 15 Intel and macOS 15 Apple silicon. Phone packaging and Chromium/WebKit
+distribution smoke and native PyInstaller smoke on Windows 2022 and Ubuntu 24.04.
+The Android phone APK has its own lint, signature, unit and emulator checks.
+macOS builds/signing are deferred. Phone web packaging and Chromium/WebKit
 offline shell checks run separately. A failed, cancelled or skipped dependency
 fails the aggregate. PR jobs have read-only tokens and receive no signing secrets.
 
@@ -30,14 +31,14 @@ never repository-level secrets available to other workflows or in Git.
 
 | Environment | Secrets | Variables |
 | --- | --- | --- |
-| `release-signing` | `WINDOWS_CERTIFICATE_PFX` (base64 PFX), `WINDOWS_CERTIFICATE_PASSWORD`; `MACOS_CERTIFICATE_P12` (base64 Developer ID Application P12), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY`; `APPLE_API_KEY_P8` (PEM), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | `WINDOWS_TIMESTAMP_URL` (certificate provider's RFC 3161 service) |
-| `release-publish` | none; scoped GitHub token publishes | none |
+| `release-signing` | `WINDOWS_CERTIFICATE_PFX` (compatible exportable base64 PFX), `WINDOWS_CERTIFICATE_PASSWORD`; `ANDROID_KEYSTORE_BASE64` (base64 keystore), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | `WINDOWS_TIMESTAMP_URL` (certificate provider's RFC 3161 service) |
+| `release-publish` | `UPDATE_SIGNING_PRIVATE_KEY` (Ed25519 PKCS8 PEM); scoped GitHub token publishes | none |
 | `phone-production` | `PHONE_SSH_KEY` (dedicated deployment key), `PHONE_SSH_KNOWN_HOSTS` (independently verified host keys) | `PHONE_SSH_HOST` (`user@host`), `PHONE_DEPLOY_ROOT` (dedicated absolute directory), `PHONE_PUBLIC_URL` (HTTPS origin, no trailing slash) |
 
 Windows runners need Inno Setup 6 and Windows SDK `signtool`. Native Linux
 packages target Ubuntu 24.04 x64 or compatible newer glibc, not arbitrary Linux
-distributions. Mac builds run independently per architecture. In routine CI their
-DMGs and Windows installers are labelled `unsigned`; they are test candidates.
+distributions. Routine CI Windows installers are labelled `unsigned`; Android
+preview APKs use a separate package ID and are test candidates.
 The Linux desktop launcher opens the browser and runs in a terminal until Ctrl+C.
 Windows/macOS use a tray; `--headless` offers a browser/CLI fallback. Smoke tests
 exercise the process without requiring a graphical session.
@@ -47,22 +48,26 @@ exercise the process without requiring a graphical session.
 1. Update `pyproject.toml`, `backend/app/__init__.py`, `frontend/package.json`,
    both public web manifests and `packaging/application.json` to the same version.
    Update `CHANGELOG.md`. Use `X.Y.Z` or `X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`.
+   Increment `android_version_code` in `packaging/application.json` for each
+   published version. Both Android package ID and version are read from this file.
    Compact sync has its own version; application version bumps do not bump it.
 2. Run `python scripts/release_check.py`, `scripts/test.py --full` using the
-   project venv, then merge to main. Review the four native CI candidates.
+   project venv, then merge to main. Review the Windows/Linux and Android candidates.
 3. Create a signed (`git tag -s vX.Y.Z`) or protected annotated
    (`git tag -a vX.Y.Z`) tag at that main commit and push the tag. Do not move or
    reuse a version tag. Manual release dispatch also requires selecting the tag.
 4. `release.yml` reruns the entire reusable gate at the tag commit. Only after it
-   succeeds do protected jobs build and sign the Windows app/installer, notarize
-   and staple both Mac apps/DMGs, and build the Linux `.deb`, OCI image and phone
-   public ZIP. Missing secrets fail visibly; there is no unsigned stable fallback.
+   succeeds do protected jobs build and sign the Windows app/installer and Android
+   APK, and build the Linux `.deb`, OCI image and phone public ZIP. Missing secrets
+   fail visibly; there is no unsigned stable fallback. macOS is not a dependency.
+   Checkout uses the exact commit SHA so it cannot overwrite an annotated tag
+   with its peeled commit; validation still requires the annotated tag and main ancestry.
 5. Approve registry promotion. GHCR receives
    `ghcr.io/kesdog/application_tracker:X.Y.Z`; the workflow refuses an existing
    version. `ApplicationTracker-oci.json` records its immutable digest. No `latest`
    tag is updated. Publishing an image does not deploy a workspace.
 6. The workflow verifies platform completeness and matching build receipts,
-   generates `release-manifest.json` and `SHA256SUMS`, attests the assets, and
+   generates `release-manifest.json`, `SHA256SUMS` and signed per-client update feeds, attests the assets, and
    creates a **draft** GitHub Release. Prerelease tags get the prerelease flag.
    Review notes, signatures and acceptance evidence, then publish manually.
    Upload failures can leave an image published and no Release; report that state,
@@ -113,12 +118,14 @@ cross-language sync vectors, process persistence, port/workspace collision
 rejection, and production PWA shell/offline reload. It does not prove live
 OAuth, graphical launch, Gatekeeper on a downloaded installer, physical-phone
 storage retention or provider review. Record those checks per release on clean
-Windows/Linux and both Mac architectures plus real Android and iPhone devices.
-The first four-platform Actions run must pass before claiming Phase 1's exit.
+Windows/Linux plus real Android and iPhone devices. macOS acceptance is deferred
+with its build and signing work. Require the current Windows/Linux, Android and
+phone-web Actions checks before promoting a release.
 
-AppImage, MSI, Linux arm64, a signed-manifest automatic update client and optional
-Capacitor store tracks remain later enhancements. Desktop upgrades are manual and
-opt-in today; see UPGRADING.md. No native Android/iOS binaries are advertised.
+AppImage, MSI, Linux arm64, macOS release signing and optional store tracks remain
+later enhancements. The phone-client Android APK is built directly from `android/`;
+the experimental full-Python workspace is excluded. See UPGRADING.md for the
+optional Windows/Android update flow. No iOS native binary is advertised.
 If adding Capacitor, wrap only the independent phone UI. Use a system-browser
 OAuth/PKCE native Authorization adapter, separate client registrations, protected
 store credentials and monotonically increasing Gradle/Xcode build numbers.
@@ -130,3 +137,31 @@ References: [GitHub runner labels](https://docs.github.com/en/actions/reference/
 [PyInstaller native bundles](https://pyinstaller.org/en/stable/usage.html),
 [Inno running-process handling](https://jrsoftware.org/ishelp/topic_setup_closeapplications.htm),
 [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
+
+## Client-targeted updates and key continuity
+
+Production release builds use the checked-in public Ed25519 key in
+`packaging/update-public-key.json`. The matching private key belongs only in
+`release-publish` as `UPDATE_SIGNING_PRIVATE_KEY`. The signed payload is base64
+encoded so Python and Android verify exactly the same bytes. Each payload has
+one installer, exact client/OS/architecture, version/commit, URL, size and SHA-256.
+
+Windows reads only `updates-desktop-windows-x64.json`; Android reads only
+`updates-android-universal.json`. Linux package consumers have their separate
+`updates-desktop-linux-x64.json`; Linux installation remains operator-managed.
+PWA assets and OCI images are never offered as desktop or APK installers.
+Prereleases and CI previews never enter stable feeds. A preview APK uses
+`com.applicationtracker.phone.preview`; production uses `com.applicationtracker.phone`.
+Android also compares the downloaded APK certificate with the installed app.
+
+Never regenerate either the Android keystore or update-feed key for each build.
+Changing them breaks continuity with installed clients. Back up the ignored local
+signing material securely outside this checkout. Only public key/configuration,
+public certificate hashes and build receipts belong in artifacts. A first install
+of the new updater-capable version is required for older desktop versions which
+had no update client.
+
+The current Windows signer supports an existing exportable PFX. Modern public
+code-signing keys generally use hardware/cloud services; choose that provider and
+adapt the signing job before purchasing credentials. CI unsigned candidates do
+not require those credentials and are not promoted into stable update feeds.

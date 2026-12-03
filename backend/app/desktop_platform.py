@@ -48,4 +48,9 @@ def show_ui(address, server_thread):
         pystray.MenuItem('Settings', lambda *_: webbrowser.open(address + '/#/settings')),
         pystray.MenuItem('Exit', lambda icon, _: icon.stop()),
     ))
+    import threading
+    def stop_with_server():
+        server_thread.join()
+        icon.stop()
+    threading.Thread(target=stop_with_server, name='tracker-tray-stop', daemon=True).start()
     icon.run()

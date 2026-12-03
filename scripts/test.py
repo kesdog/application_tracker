@@ -33,6 +33,8 @@ BACKEND_ROUTE_CONSUMERS = {
 # Shared persistence, application services/schemas, startup and configuration
 # affect all backend features. Smaller modules list their consumers explicitly.
 BACKEND_MODULES = {
+    'desktop_updates': {'system'},
+    'update_protocol': {'system'},
     'runtime': BACKEND,
     'http_policy': BACKEND,
     'http_errors': BACKEND,

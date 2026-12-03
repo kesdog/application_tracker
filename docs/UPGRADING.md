@@ -2,8 +2,14 @@
 
 Local tracking remains available without Google, AI, hosted services or sign-in.
 An installation upgrade never authorizes an email send, provider connection or
-cloud workspace migration. Current releases use manual upgrades. You may upgrade
-now, do it later, or skip a version; there is no silent installer or update agent.
+cloud workspace migration. Updater-capable Windows and production Android clients check at startup. A
+verified offer provides Update / Later / Skip this version. No installation runs
+until Update is chosen. Windows downloads and checks the signed-target installer,
+closes the old app, validates a backup, installs and restarts the same workspace.
+Android checks the signed feed, APK hash, package ID/version and signing
+certificate, then opens the system installer from one app Update action. Android
+permission/install confirmation remains required by the operating system.
+Linux packages and legacy clients use the manual instructions below.
 
 ## Data locations
 
@@ -81,3 +87,13 @@ manually after token expiry. Device installation, suspension, offline edits,
 conflict review and same-account convergence remain release acceptance checks.
 Native store rollback, if introduced later, must use staged repaired builds and
 recovery compatible with local data, not an automatic data-format downgrade.
+
+
+Each client reads only its own signed update feed. Desktop Windows cannot accept
+an Android APK, phone ZIP or Linux package; Android cannot accept a desktop
+installer or a different application package. Later dismisses the current offer
+for this session; Skip persists the chosen version. Offline checks never block
+local use. Uninstalling or clearing Android app data still removes its local
+workspace; an update is an in-place installation using the same signing key.
+Native phone OAuth, migration from the local-only vault and physical-device
+upgrade acceptance remain separate work.

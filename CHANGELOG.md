@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0 — Android phone CI and targeted updates
+
+- Build, lint, test and verify the phone-client APK in CI, with a separate preview
+  application ID and a persistent signing identity for production upgrades.
+- Preserve annotated release tags during checkout and validate the exact commit,
+  main ancestry and increasing Android version code before release builds.
+- Publish separately signed update feeds for Windows, Linux packages and Android;
+  phone and desktop consumers reject other clients, OS targets and architectures.
+- Check for optional updates at startup. Windows verifies, backs up, installs and
+  restarts after one app Update action; Android verifies the APK and hands it to
+  the required system installer. Later and Skip this version remain available.
+- Keep macOS release signing deferred. Native Google OAuth and desktop migration
+  for the phone shell, live signing services and physical-device acceptance remain
+  separate operator gates.
+
 ## 0.14.1 — Mail matching, recipient research and document tailoring
 
 - Improve incoming and sent-mail matching, multilingual lifecycle detection, sender filters and replay of unresolved messages after classifier upgrades.

@@ -1,4 +1,13 @@
 {
+  "Start on this device": "Commencer sur cet appareil",
+  "Create a private workspace without signing in. It stays on this device and cannot yet be merged with a desktop workspace.": "Créez un espace privé sans vous connecter. Il reste sur cet appareil et ne peut pas encore être fusionné avec un espace sur ordinateur.",
+  "Create local workspace": "Créer un espace local",
+  "Create workspace": "Créer l’espace",
+  "On this device": "Sur cet appareil",
+  "This workspace is stored only on this device. Desktop sync and migration are not available yet. Keep your passphrase safe.": "Cet espace est enregistré uniquement sur cet appareil. La synchronisation et la migration vers l’ordinateur ne sont pas encore disponibles. Conservez votre phrase secrète en lieu sûr.",
+  "There is no backup yet. Clearing app data, uninstalling or losing the passphrase will lose these records.": "Il n’y a pas encore de sauvegarde. Effacer les données, désinstaller l’application ou perdre la phrase secrète entraînera la perte de ces données.",
+  "No records yet. Add your first application.": "Aucune donnée pour le moment. Ajoutez votre première candidature.",
+  "Local workspace created. Your records stay on this device.": "Espace local créé. Vos données restent sur cet appareil.",
   "Only saved job details are used. Linked postings and documents are not fetched automatically.": "Seuls les détails du poste enregistrés sont utilisés. Les offres et documents liés ne sont pas récupérés automatiquement.",
   "Use one general CV for follow-up tailoring. Application-specific CVs and letters remain available and take priority. PDF, DOCX, TXT or Markdown; maximum 20 MiB. The CV is stored with workspace documents and included in backups.": "Utilisez un CV général pour personnaliser les relances. Les CV et lettres propres à une candidature restent disponibles et sont prioritaires. PDF, DOCX, TXT ou Markdown ; 20 Mio maximum. Le CV est enregistré avec les documents de l’espace de travail et inclus dans les sauvegardes.",
   "Unable to remove the general CV.": "Impossible de supprimer le CV général.",
@@ -2158,5 +2167,12 @@
   "ChatGPT connected. You can check its AI access below.": "ChatGPT est connecté. Vous pouvez vérifier son accès à l’IA ci-dessous.",
   "ChatGPT sign-in returned, but no saved connection was found. Use Continue with ChatGPT to try again.": "La connexion ChatGPT est revenue, mais aucune connexion enregistrée n’a été trouvée. Utilisez Continuer avec ChatGPT pour réessayer.",
   "Your identity is connected, but ChatGPT plan usage was not granted. Use Re-oath to review permissions.": "Votre identité est connectée, mais l’utilisation du forfait ChatGPT n’a pas été autorisée. Utilisez Réautoriser pour vérifier les permissions.",
-  "ChatGPT sign-in enables AI generation in this app. To let ChatGPT or Codex manage tracker records, connect the MCP endpoint with the agent bearer token above. ChatGPT sign-in tokens cannot authenticate to the tracker.": "La connexion ChatGPT active la génération IA dans cette application. Pour permettre à ChatGPT ou Codex de gérer les candidatures, connectez le point d’accès MCP avec le jeton d’agent ci-dessus. Les jetons de connexion ChatGPT ne permettent pas de s’authentifier auprès du suivi."
+  "ChatGPT sign-in enables AI generation in this app. To let ChatGPT or Codex manage tracker records, connect the MCP endpoint with the agent bearer token above. ChatGPT sign-in tokens cannot authenticate to the tracker.": "La connexion ChatGPT active la génération IA dans cette application. Pour permettre à ChatGPT ou Codex de gérer les candidatures, connectez le point d’accès MCP avec le jeton d’agent ci-dessus. Les jetons de connexion ChatGPT ne permettent pas de s’authentifier auprès du suivi.",
+  "Application update": "Mise à jour de l’application",
+  "Version {p0} is available.": "La version {p0} est disponible.",
+  "Installing the update. The app will restart.": "Installation de la mise à jour. L’application va redémarrer.",
+  "Update": "Mettre à jour",
+  "Later": "Plus tard",
+  "Skip this version": "Ignorer cette version",
+  "The update could not be installed. Your data was preserved.": "La mise à jour n’a pas pu être installée. Vos données ont été conservées."
 }

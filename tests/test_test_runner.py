@@ -11,6 +11,8 @@ spec.loader.exec_module(runner)
 
 
 def test_feature_selection_includes_backend_consumers():
+    for module in ('desktop_updates', 'update_protocol'):
+        assert runner.select([f'backend/app/{module}.py'], graph={})[0] == {'system'}
     for name in ('desktop', 'desktop_platform'):
         assert runner.select([f'backend/app/{name}.py'], graph={})[0] == {'system'}
     assert runner.select(['backend/app/backup.py'], graph={})[0] == {'auth', 'notifications', 'sync', 'applications', 'documents'}

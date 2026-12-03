@@ -1,6 +1,6 @@
 /** Local-first replica. Inject storage, transport and clock; no Vue or HTTP dependencies. */
 import { canonical, mergeEvents, requireValue, validateMutation, validateState, type Batch, type Entity, type Mutation, type State } from './protocol'
-import { decode64, encode64, hashJson, openEnvelope, recoveryKey, seal, unwrapKey, wrapKey } from './crypto'
+import { decode64, encode64, hashJson, keyFromBytes, openEnvelope, recoveryKey, seal, unwrapKey, wrapKey } from './crypto'
 import { ProviderError, type RemoteFile, type SyncTransport } from './drive'
 import type { Change, RecordState, ReplicaStore, Workspace } from './storage'
 interface Outbox { id: string; mutation: Mutation; batchId: string | null }
@@ -26,6 +26,21 @@ export class PhoneSyncEngine {
     requireValue(generation === this.generation, 'Unlock was cancelled because this device was locked')
     this.key = key; this.store.setKey(key, meta.workspace)
     await this.serial(() => this.applyDirty())
+  }
+  async createLocal(passphrase: string) {
+    return this.serial(async () => {
+      const generation = this.generation
+      requireValue(!await this.store.metadata(), 'This device already has a workspace')
+      const raw = crypto.getRandomValues(new Uint8Array(32)), workspace = crypto.randomUUID()
+      try {
+        const key = await keyFromBytes(raw), vault = await wrapKey(raw, passphrase, workspace)
+        requireValue(generation === this.generation, 'Setup was cancelled because this device was locked')
+        // An empty subject marks an independent local vault; it must never upload as an account workspace.
+        const meta: Workspace = { version: 0, workspace, device: crypto.randomUUID(), nextSequence: 1, subject: '', email: '', clientId: '', vault, cursor: null, lastSuccess: null, retryAt: 0, failures: 0, error: null }
+        this.store.setKey(key, workspace)
+        try { await this.store.commit(undefined, meta, []); this.key = key } catch (error) { this.lock(); throw error }
+      } finally { raw.fill(0) }
+    })
   }
   async pair(recovery: string, passphrase: string, identity: { subject: string; email: string }, clientId: string) {
     return this.serial(async () => {
@@ -189,7 +204,8 @@ export class PhoneSyncEngine {
     if (this.running) return
     this.running = true
     try {
-      const meta = await this.metadata(); if (!manual && meta.retryAt > this.clock()) return
+      const meta = await this.metadata(); requireValue(meta.subject, 'This local workspace cannot sync yet. Your records remain on this device.')
+      if (!manual && meta.retryAt > this.clock()) return
       await this.serial(() => this.applyDirty())
       requireValue(this.transport.identity() === meta.subject, 'The connected Google account does not match this workspace')
       let cursor = meta.cursor

@@ -1,20 +1,22 @@
 <script setup lang="ts">
 import { errorText, fieldLabel, intlLocale, languages, languageSaveError, locale, messageText, setLocale, t } from '../i18n'
 import { usePhoneWorkspace, type PhoneWorkspaceOptions } from './usePhoneWorkspace'
+import UpdateNotice from '../updates/UpdateNotice.vue'
 
 const props = defineProps<PhoneWorkspaceOptions>()
 const {
-  scanned, accountHint, clientId, paired, unlocked, connected, email,
+  scanned, accountHint, clientId, paired, unlocked, connected, email, localOnly, localSetup, androidShell,
   busy, syncing, ready, supported, recovery, passphrase, confirmation, error, notice,
   pending, conflicts, lastSuccess, selected, entity, draft, editing, reviewed,
   resolutions, confirmed, applications, visible, reviews, entityLabels,
-  refresh, perform, lock, connect, pair, connectAndPair, unlock, sync,
+  refresh, perform, lock, connect, pair, connectAndPair, createLocal, unlock, sync,
   newRecord, edit, save, resolutionKey, resolve, selectResolution, title,
   setOptional, localDate, setDate
 } = usePhoneWorkspace(props)
 </script>
 
 <template>
+  <UpdateNotice v-if="androidShell" client="android" />
   <main>
     <header>
       <h1>{{ t('Your phone workspace') }}</h1>
@@ -23,8 +25,9 @@ const {
     <p v-if="supported && !ready" class="shell" role="status">{{ t('Preparing the offline app. Keep this page open until installation completes.') }}</p>
     <p v-if="languageSaveError" role="status">{{ errorText(languageSaveError) }}</p>
     <p v-if="error" class="error" role="alert">{{ errorText(error) }}</p><p v-if="notice" class="notice" role="status">{{ messageText(notice) }}</p>
-    <section v-if="supported && !paired && !scanned"><h2>{{ t('Scan your desktop QR') }}</h2><p>{{ t('On desktop, open Settings → Phone and press Pair phone. Scan its private QR to connect automatically. If you just finished the private site\'s sign-in, scan that QR again.') }}</p></section>
-    <component v-if="supported" :is="!paired && !scanned ? 'details' : 'div'">
+    <section v-if="supported && !paired && !scanned"><h2>{{ t('Start on this device') }}</h2><p>{{ t('Create a private workspace without signing in. It stays on this device and cannot yet be merged with a desktop workspace.') }}</p><p>{{ t('There is no backup yet. Clearing app data, uninstalling or losing the passphrase will lose these records.') }}</p><button v-if="!localSetup" @click="localSetup = true">{{ t('Create local workspace') }}</button><form v-else @submit.prevent="createLocal"><label>{{ t('Choose an offline unlock passphrase') }}<input v-model="passphrase" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label><label>{{ t('Confirm unlock passphrase') }}<input v-model="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label><div class="actions"><button :disabled="busy">{{ t('Create workspace') }}</button><button type="button" @click="localSetup = false; passphrase = ''; confirmation = ''">{{ t('Cancel') }}</button></div></form></section>
+    <section v-if="supported && !paired && !scanned && !androidShell"><h2>{{ t('Scan your desktop QR') }}</h2><p>{{ t('On desktop, open Settings → Phone and press Pair phone. Scan its private QR to connect automatically. If you just finished the private site\'s sign-in, scan that QR again.') }}</p></section>
+    <component v-if="supported && !localOnly && !androidShell" :is="!paired && !scanned ? 'details' : 'div'">
     <summary v-if="!paired && !scanned">{{ t('Advanced manual recovery') }}</summary>
     <section v-if="supported && !scanned && (!paired || (unlocked && !connected))"><h2>{{ paired ? t('Google connection') : t('Pair with desktop') }}</h2>
       <details><summary>{{ t('Advanced connection settings') }}</summary><label>{{ t('Phone Web OAuth public client ID') }}<input v-model="clientId" :readonly="paired" autocomplete="off" spellcheck="false" /></label><p>{{ t('Use the same Google account as desktop. The Web client must be in the same Google Cloud project and allow this page’s HTTPS origin. Each device authorizes independently.') }}</p></details>
@@ -33,8 +36,10 @@ const {
     <section v-if="supported && !paired"><h2 v-if="scanned">{{ t('Connect this phone') }}</h2><p v-if="scanned">{{ t('Desktop found · {p0}. Choose an offline passphrase, then connect. Google handles account approval.', { p0: accountHint }) }}</p><form @submit.prevent="scanned ? connectAndPair() : pair()"><label v-if="!scanned">{{ t('Desktop recovery export') }}<input v-model="recovery" type="password" autocomplete="off" spellcheck="false" required /></label><label>{{ t('Choose an offline unlock passphrase') }}<input v-model="passphrase" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label><label>{{ t('Confirm unlock passphrase') }}<input v-model="confirmation" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label><button :disabled="busy || (!scanned && !connected)">{{ scanned ? (busy ? t('Connecting…') : t('Connect and sync')) : t('Pair this phone') }}</button></form><p>{{ t('The passphrase protects encrypted browser storage. Keep your recovery export separately; Google sign-in cannot replace it.') }}</p></section>
     <section v-else-if="supported && !unlocked"><h2>{{ t('Unlock offline') }}</h2><p>{{ email }}</p><form @submit.prevent="unlock"><label>{{ t('Offline unlock passphrase') }}<input v-model="passphrase" type="password" autocomplete="current-password" required minlength="12" maxlength="1024" /></label><button :disabled="busy">{{ t('Unlock this phone') }}</button></form><p>{{ t('No internet connection or desktop is needed to unlock previously downloaded records.') }}</p></section>
     </component>
+    <section v-if="supported && paired && !unlocked && (localOnly || androidShell)"><h2>{{ t('Unlock offline') }}</h2><form @submit.prevent="unlock"><label>{{ t('Offline unlock passphrase') }}<input v-model="passphrase" type="password" autocomplete="current-password" required minlength="12" maxlength="1024" /></label><button :disabled="busy">{{ t('Unlock this phone') }}</button></form></section>
     <template v-if="unlocked">
-      <section aria-labelledby="phone-sync-heading">
+      <section v-if="localOnly" aria-labelledby="local-heading"><h2 id="local-heading">{{ t('On this device') }}</h2><p>{{ t('This workspace is stored only on this device. Desktop sync and migration are not available yet. Keep your passphrase safe.') }}</p><p>{{ t('There is no backup yet. Clearing app data, uninstalling or losing the passphrase will lose these records.') }}</p></section>
+      <section v-else aria-labelledby="phone-sync-heading">
         <div class="sync-heading"><h2 id="phone-sync-heading">{{ t('Sync status') }}</h2><button :disabled="busy || syncing || !connected" @click="sync(true)">{{ syncing ? t('Syncing…') : t('Sync now') }}</button></div>
         <p aria-live="polite">{{ t('{p0} waiting to upload · {p1} need review', { p0: pending ?? 0, p1: conflicts ?? 0 }) }}</p>
         <details><summary>{{ t('Sync details') }}</summary>
@@ -54,11 +59,11 @@ const {
           </template>
           <label v-if="selected" class="check"><input v-model="draft.deleted" type="checkbox" /> {{ t('Mark this record deleted after saving') }}</label><div class="actions"><button :disabled="busy">{{ t('Save on this phone') }}</button><button type="button" @click="editing = false">{{ t('Cancel') }}</button></div>
         </form>
-        <template v-else><p v-if="!visible.length">{{ t('No downloaded records yet. Connect Google and sync.') }}</p><ul v-else class="records"><li v-for="row in visible" :key="row.id"><div><button class="record-title" :aria-label="t('Edit {p0}', { p0: title(row) })" :disabled="busy" @click="edit(row)"><strong>{{ title(row) }}</strong></button><p>{{ t(entityLabels[row.entity]) }}<template v-if="row.state.job_title"> · {{ row.state.job_title }}</template><template v-else-if="row.state.status"> · {{ messageText(String(row.state.status)) }}</template><template v-else-if="row.state.scheduled_at"> · {{ new Date(String(row.state.scheduled_at)).toLocaleString(intlLocale) }}</template><span v-if="row.reason"> · {{ t('Needs review') }}</span></p></div></li></ul></template>
+        <template v-else><p v-if="!visible.length">{{ localOnly ? t('No records yet. Add your first application.') : t('No downloaded records yet. Connect Google and sync.') }}</p><ul v-else class="records"><li v-for="row in visible" :key="row.id"><div><button class="record-title" :aria-label="t('Edit {p0}', { p0: title(row) })" :disabled="busy" @click="edit(row)"><strong>{{ title(row) }}</strong></button><p>{{ t(entityLabels[row.entity]) }}<template v-if="row.state.job_title"> · {{ row.state.job_title }}</template><template v-else-if="row.state.status"> · {{ messageText(String(row.state.status)) }}</template><template v-else-if="row.state.scheduled_at"> · {{ new Date(String(row.state.scheduled_at)).toLocaleString(intlLocale) }}</template><span v-if="row.reason"> · {{ t('Needs review') }}</span></p></div></li></ul></template>
       </section>
       <section v-for="row in reviews" :key="resolutionKey(row)" class="conflict"><h2>{{ t('Review conflict: {p0}', { p0: title(row) }) }}</h2><p>{{ row.reason ? messageText(row.reason.replaceAll('_', ' ')) : '' }}</p><details><summary>{{ t('Common ancestor and device proposals') }}</summary><pre>{{ row.base }}</pre><pre v-for="variant in row.variants" :key="variant.head">{{ variant }}</pre></details><label v-for="(_, field) in resolutions[resolutionKey(row)]" :key="field">{{ fieldLabel(String(field)) }}<select :value="JSON.stringify(resolutions[resolutionKey(row)]![field])" @change="selectResolution(row, String(field), $event)"><option v-if="field in row.base" :value="JSON.stringify(row.base[field])">{{ row.base[field] ?? t('Empty') }} {{ t('· common ancestor') }}</option><option v-for="variant in row.variants" :key="variant.head" :value="JSON.stringify(variant.state[field])">{{ variant.state[field] ?? t('Empty') }} · {{ variant.device_id.slice(0, 8) }}</option></select><input v-if="field === 'sequence_number'" v-model.number="resolutions[resolutionKey(row)]![field]" :aria-label="t('Reviewed sequence number')" type="number" min="1" @input="confirmed[resolutionKey(row)] = false" /></label><label class="check"><input v-model="confirmed[resolutionKey(row)]" type="checkbox" /> {{ t('I reviewed these values and their follow-up implications.') }}</label><button :disabled="busy || !confirmed[resolutionKey(row)]" @click="resolve(row)">{{ t('Save reviewed resolution') }}</button></section>
     </template>
-    <footer><details><summary>{{ t('Storage and recovery') }}</summary><p v-if="ready">{{ t('Offline app installed. Add this page to your home screen.') }}</p><p>{{ t('Keep a separate desktop backup and recovery export. Browser storage can be cleared by the browser or device owner.') }}</p><p>{{ t('Documents, contacts, notes and message content stay on their device. Follow-up state does not approve or send a message here.') }}</p></details></footer>
+    <footer><details><summary>{{ t('Storage and recovery') }}</summary><p v-if="ready && !androidShell">{{ t('Offline app installed. Add this page to your home screen.') }}</p><p>{{ t('Keep a separate desktop backup and recovery export. Browser storage can be cleared by the browser or device owner.') }}</p><p>{{ t('Documents, contacts, notes and message content stay on their device. Follow-up state does not approve or send a message here.') }}</p></details></footer>
   </main>
 </template>
 

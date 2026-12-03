@@ -29,10 +29,9 @@ locks with uv 0.13.5 and `python scripts/lock.py` after a reviewed dependency ch
 `python scripts/artifact_smoke.py` exercises the installed distribution, compiled
 UI, migrations, persistence, document upload and backup/recovery with synthetic
 data. Windows builds also support `APP_DESKTOP_SMOKE=1` for a noninteractive
-start/health/shutdown check. `.github/workflows/release-gate.yml` requires all four
-desktop runner gates and retains candidate installers/images and logs. It does not
+start/health/shutdown check. `.github/workflows/release-gate.yml` requires Windows/Linux desktop gates and the Android phone gate and retains candidate installers/images and logs. It does not
 establish live OAuth, physical-phone acceptance or signing/upgrade readiness.
-CI pins Python 3.13.17 across Windows, Ubuntu and macOS Intel/Apple silicon;
+CI pins Python 3.13.17 across Windows and Ubuntu; macOS release work is deferred;
 local validation also covers the installed Python 3.12.14 runtime. The required
 wrapper calls `.github/workflows/ci.yml`. Every native runner builds and smokes
 its frozen candidate; Ubuntu also exercises the installed container and phone
@@ -68,3 +67,18 @@ must never be deployed. A normal production build followed by
 The detailed coverage inventory and review notes are maintained locally in
 ignored `test.md`. It is intentionally separate from this public contributor
 guide and must not be force-added to Git or included in application bundles.
+
+
+The Android phone-only project uses `android/gradlew` with JDK 17, Gradle 8.9
+(checksum pinned) and SDK/build tools 35. After the frontend production build,
+`python scripts/build_android.py` runs Android lint/JVM tests, verifies phone-only
+APK assets, package/version and certificate, and writes a candidate receipt.
+CI also runs `connectedDebugAndroidTest` in an API 35 x86_64 emulator to create,
+edit and reopen an encrypted local workspace. The full-workspace/backend-probe
+experiments are excluded. Physical-device/system-installer behavior and live
+Google/native OAuth remain operator acceptance checks.
+
+`backend/tests/system/test_client_updates.py`, `tests/test_release_tags.py`,
+`tests/test_release.py`, the Android `UpdateFeedTest` and
+`frontend/tests/shell/updates.test.ts` own update signature/target isolation,
+explicit approval, skip persistence, tag ancestry, version-code and hash checks.

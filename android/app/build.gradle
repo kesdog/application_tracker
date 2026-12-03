@@ -1,0 +1,54 @@
+plugins { id 'com.android.application' }
+
+def releaseMetadata = new groovy.json.JsonSlurper().parse(rootProject.file('../packaging/application.json'))
+def updateKey = new groovy.json.JsonSlurper().parse(rootProject.file('../packaging/update-public-key.json')).public_key
+
+android {
+    namespace 'com.applicationtracker.phone'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.applicationtracker.phone'
+        minSdk 26
+        targetSdk 35
+        versionCode releaseMetadata.android_version_code as int
+        versionName releaseMetadata.version
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        buildConfigField 'String', 'UPDATE_PUBLIC_KEY', '"' + updateKey + '"'
+    }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/phoneAssets')
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        production {
+            def path = System.getenv('ANDROID_KEYSTORE_PATH')
+            if (path) storeFile file(path)
+            storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            keyAlias System.getenv('ANDROID_KEY_ALIAS')
+            keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.preview'; versionNameSuffix '-preview' }
+        release { signingConfig signingConfigs.production }
+    }
+    testOptions { animationsDisabled true }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'com.google.crypto.tink:tink-android:1.18.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:rules:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+def phoneArchive = rootProject.file('../output/phone-app.zip')
+tasks.register('copyPhoneAssets', Sync) {
+    doFirst { if (!phoneArchive.isFile()) throw new GradleException('Build frontend and run scripts/package_phone.py first') }
+    from { zipTree(phoneArchive) }
+    include 'phone/**', 'assets/**', 'icons/**'
+    into layout.buildDirectory.dir('generated/phoneAssets')
+}
+tasks.named('preBuild').configure { dependsOn 'copyPhoneAssets' }

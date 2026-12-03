@@ -7,6 +7,8 @@ import platform
 import plistlib
 import subprocess
 import sys
+import shutil
+import tempfile
 
 from release_check import ROOT, metadata
 
@@ -39,8 +41,14 @@ def main():
         if os.environ.get('MACOS_SIGN_IDENTITY'):
             command += ['--codesign-identity', os.environ['MACOS_SIGN_IDENTITY'],
                 '--osx-entitlements-file', str(ROOT / 'packaging/macos/entitlements.plist')]
-    resources = [('frontend/dist', 'frontend/dist'), ('backend/migrations', 'backend/migrations'),
-        ('alembic.ini', '.'), (str(manifest), '.')]
+    ui_context = tempfile.TemporaryDirectory(prefix='desktop-ui-', dir=ROOT / '.run')
+    ui = Path(ui_context.name) / 'dist'
+    shutil.copytree(ROOT / 'frontend/dist', ui)
+    index = ui / 'index.html'
+    index.write_text(index.read_text(encoding='utf-8').replace('</head>', '<meta name="tracker-client" content="desktop"></head>'), encoding='utf-8')
+    resources = [(str(ui), 'frontend/dist'), ('backend/migrations', 'backend/migrations'),
+        ('alembic.ini', '.'), (str(manifest), '.'), ('packaging/update-public-key.json', 'packaging'),
+        ('packaging/windows/apply-update.ps1', 'packaging/windows')]
     import ssl
     policy = Path(ssl.__file__).with_name('codex-rejected-cas.pem')
     if policy.is_file():
@@ -52,7 +60,10 @@ def main():
         command += ['--collect-all', package]
     for package in ['pystray', 'uvicorn', 'keyring.backends']:
         command += ['--collect-submodules', package]
-    subprocess.run([*command, 'backend/desktop_launcher.py'], cwd=ROOT, check=True)
+    try:
+        subprocess.run([*command, 'backend/desktop_launcher.py'], cwd=ROOT, check=True)
+    finally:
+        ui_context.cleanup()
     if target == 'macos':
         path = ROOT / 'build/macos/ApplicationTracker.app/Contents/Info.plist'
         with path.open('rb') as handle:
