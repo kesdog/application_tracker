@@ -1,5 +1,23 @@
 # Independent phone sync
 
+## Native Android startup
+
+The full Android workspace (`android/full-workspace`) starts with Google sign-in.
+It loads account-linked tracker data automatically or continues into the normal
+welcome guide for a new account. No app password or passphrase is needed; local
+tracking remains available offline.
+
+Account-based recovery stores the sync recovery key in Google Drive app data,
+under the same account authorization as the encrypted records. Google account
+access can therefore recover these records: this mode does not provide encryption
+against someone with access to that account. On-device secrets are protected by
+Android Keystore. An older sync workspace with a device-only key needs one successful
+manual sync on an updated existing desktop to publish its account recovery file.
+The phone refuses to replace older cloud data when that key is unavailable.
+
+The compact browser/legacy Android phone shell below is a separate application;
+its IndexedDB passphrase vault is not migrated or deleted by the native build.
+
 The phone app is at `/phone/`. It is a separate Vue entry point with its own
 IndexedDB database and offline app shell. It talks directly to Google Drive;
 viewing, unlocking and editing downloaded records do not require the desktop

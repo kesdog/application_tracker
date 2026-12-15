@@ -74,7 +74,8 @@ onUnmounted(() => window.removeEventListener('tracker:android-sync-changed', syn
       <p v-if="!isAndroidWorkspace()"><a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></p>
     </details>
     <p v-if="!driveReady">{{ t("Connect Google with Drive app data permission to enable sync.") }}</p>
-    <details v-if="status && (!status.initialized || status.recovery_required)" :open="isAndroidWorkspace()"><summary>{{ isAndroidWorkspace() ? t('Set up sync on this phone') : t('Advanced setup and recovery') }}</summary>
+    <p v-if="isAndroidWorkspace() && status && !status.initialized">{{ t('Sign in with Google to load your data and keep it in sync.') }}</p>
+    <details v-if="!isAndroidWorkspace() && status && (!status.initialized || status.recovery_required)"><summary>{{ t('Advanced setup and recovery') }}</summary>
     <form @submit.prevent="initialize">
       <p v-if="isAndroidWorkspace()">{{ t('To connect to an existing tracker, paste its recovery export below. Otherwise, leave it empty to create a new sync workspace.') }}</p>
       <label>{{ t("Device name") }} <input v-model="label" maxlength="100" required /></label>

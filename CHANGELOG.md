@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add native Android Google startup, offline access and account-based sync recovery, with updated preview APKs at Android version code 3.
 - Add a separate signing-free preview release workflow using annotated `preview-v*` tags and the full Windows/Linux/Android/browser test gate.
 - Publish tested preview installers and APKs as GitHub prereleases with source-bound manifests and checksums, while keeping production signing and stable update feeds restricted to the protected release workflow.
 

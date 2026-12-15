@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { t, messageText, errorText } from './i18n'
 
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import App from './App.vue'
 import UpdateNotice from './updates/UpdateNotice.vue'
 const desktopHost = document.querySelector('meta[name="tracker-client"][content="desktop"]') !== null
 import WelcomeExperience from './components/welcome/WelcomeExperience.vue'
 import ProviderSignIn from './components/auth/ProviderSignIn.vue'
-import AndroidSyncPromptHost from './android/AndroidSyncPromptHost.vue'
+import AndroidStartup from './android/AndroidStartup.vue'
 import { isAndroidWorkspace } from './android/nativeApi'
 import { browserSession, workspaceLogin } from './auth'
 const welcome = ref<InstanceType<typeof WelcomeExperience> | null>(null)
 const humanSession = browserSession.state
+const androidReady = ref(!isAndroidWorkspace())
+const appReady = computed(() => humanSession.loaded && humanSession.authenticated && androidReady.value)
 const checkHumanSession = () => workspaceLogin.check()
 const password = ref('')
 const busy = ref(false)
@@ -35,11 +37,12 @@ watch(() => humanSession.authenticated, () => { googleBusy.value = false })
 
 <template>
   <UpdateNotice v-if="desktopHost" client="desktop" />
-  <template v-if="humanSession.loaded && humanSession.authenticated"><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><App :hosted="humanSession.enabled" @signout="logout" @open-guide="welcome?.openGuide()" @open-legal="document => welcome?.openLegal(document)" /><AndroidSyncPromptHost v-if="isAndroidWorkspace()" /></template>
+  <AndroidStartup v-if="isAndroidWorkspace() && !androidReady" @ready="androidReady = true" />
+  <template v-else-if="appReady"><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><App :hosted="humanSession.enabled" @signout="logout" @open-guide="welcome?.openGuide()" @open-legal="document => welcome?.openLegal(document)" /></template>
   <main v-else class="sign-in"><section><div class="mark" aria-hidden="true">{{ t("AT") }}</div><h1>{{ t("Application Tracker") }}</h1><p v-if="humanSession.checking" class="loading-status" role="status"><span class="loading-spinner" aria-hidden="true" />{{ t("Connecting to your workspace…") }}</p>
     <template v-else><p v-if="humanSession.error" class="auth-error" role="alert">{{ errorText(String((humanSession.error) ?? '')) }}</p><template v-if="humanSession.loaded"><h2>{{ t("Sign in to your workspace") }}</h2><ProviderSignIn :disabled="busy" @busy="googleBusy = $event" /><form @submit.prevent="login"><p class="password-caption">{{ t("Or use your workspace password") }}</p><label for="workspace-password">{{ t("Password") }}</label><input id="workspace-password" v-model="password" type="password" autocomplete="current-password" maxlength="1024" required :disabled="busy || googleBusy" /><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><button type="submit" :disabled="busy || googleBusy || !password">{{ busy ? t("Signing in…") : t("Sign in") }}</button></form></template><button v-else type="button" @click="checkHumanSession">{{ t("Try again") }}</button></template>
   </section></main>
-  <WelcomeExperience ref="welcome" :ready="humanSession.loaded && humanSession.authenticated" />
+  <WelcomeExperience v-if="androidReady" ref="welcome" :ready="appReady" />
 </template>
 
 <style scoped>

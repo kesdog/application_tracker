@@ -18,7 +18,7 @@ def start(project_root, data_dir, native_google, native_secrets):
 def request(method, target, body, content_type):
     if _runtime is None:
         raise RuntimeError('Workspace has not started')
-    timeout = 180 if str(target) == '/api/android/google/connect' or str(target).startswith('/api/sync/') else 30
+    timeout = 180 if str(target) in {'/api/android/google/connect', '/api/android/google/setup-sync'} or str(target).startswith('/api/sync/') else 30
     return json.dumps(_runtime.request(str(method), str(target), str(body), str(content_type), timeout=timeout))
 
 

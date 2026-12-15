@@ -10,6 +10,7 @@ __pycache__/
 frontend/node_modules/
 frontend/dist/
 .vite/
+.codex-attachments/
 *.log
 .run/
 /work/
@@ -18,6 +19,7 @@ output/playwright/
 /output/phone-app.zip
 /output/phone-site*.tar.gz
 /output/phone-pairing-qr.png
+/output/*.apk
 deploy/secrets/
 deploy/hosted.env
 backups/

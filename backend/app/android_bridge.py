@@ -22,11 +22,12 @@ class AndroidLocalBridge:
     Streaming and realtime events need a separate native adapter.
     """
 
-    def __init__(self, client: httpx.AsyncClient, google=None, engine=None, chatgpt=None):
+    def __init__(self, client: httpx.AsyncClient, google=None, engine=None, chatgpt=None, sync=None):
         self._client = client
         self._google = google
         self._engine = engine
         self._chatgpt = chatgpt
+        self._sync = sync
 
     def _events(self, query):
         from sqlalchemy import func, select
@@ -87,6 +88,8 @@ class AndroidLocalBridge:
                     result = await asyncio.to_thread(self._google.discover)
                 elif action == 'connect' and method == 'POST':
                     result = await asyncio.to_thread(self._google.connect)
+                elif action == 'setup-sync' and method == 'POST' and self._sync:
+                    result = await asyncio.to_thread(self._sync.setup_from_account)
                 elif action == 'disconnect' and method == 'POST':
                     self._google.disconnect()
                     result = self._google.status()
@@ -121,7 +124,7 @@ async def open_android_local_bridge(data_dir, native_google=None, native_secrets
             from app.android_chatgpt import AndroidChatGPTLogin
             chatgpt = AndroidChatGPTLogin(application.state.ai_connections) if store else None
             try:
-                yield AndroidLocalBridge(client, google, application.state.engine, chatgpt)
+                yield AndroidLocalBridge(client, google, application.state.engine, chatgpt, application.state.sync)
             finally:
                 if chatgpt:
                     await asyncio.to_thread(chatgpt.close)

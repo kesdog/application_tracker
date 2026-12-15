@@ -8,6 +8,7 @@ from app.google_connection import GoogleConnectionError, SCOPES
 from app.models import ExternalConnection
 
 PREFIX = 'tracker-sync-v1-'
+ACCOUNT_RECOVERY = 'tracker-account-recovery-v1.json'
 
 
 class DriveTransport:
@@ -20,6 +21,46 @@ class DriveTransport:
             if not account or account.status not in {'CONNECTED', 'PARTIAL'} or SCOPES['drive'] not in account.scopes or not account.subject:
                 raise GoogleConnectionError('Connect Google with Drive app data permission before syncing')
             return account.subject
+
+    def account_recovery(self):
+        """Account-authorized recovery; this deliberately trusts Google account access."""
+        values = set()
+        token = None
+        while True:
+            params = {'spaces': 'appDataFolder', 'q': f"trashed=false and name='{ACCOUNT_RECOVERY}'",
+                      'fields': 'nextPageToken,files(id,name)', 'pageSize': 1000}
+            if token:
+                params['pageToken'] = token
+            page = self.connection.api('drive', 'GET', 'drive/v3/files', params=params).json()
+            for item in page.get('files', []):
+                if item.get('name') != ACCOUNT_RECOVERY:
+                    continue
+                data = json.loads(self.download(item['id']))
+                recovery = data.get('recovery')
+                if not isinstance(recovery, str) or not recovery.startswith('ats1.') or len(recovery) > 150:
+                    raise ValueError('Saved account recovery is invalid.')
+                values.add(recovery)
+            token = page.get('nextPageToken')
+            if not token:
+                break
+        if len(values) > 1:
+            raise ValueError('Multiple tracker workspaces are linked to this account. Keep your existing devices available.')
+        return next(iter(values), None)
+
+    def save_account_recovery(self, recovery):
+        saved = self.account_recovery()
+        if saved:
+            if saved != recovery:
+                raise ValueError('This Google account is already linked to another tracker workspace.')
+            return
+        boundary = 'account-' + secrets.token_hex(16)
+        metadata = json.dumps({'name': ACCOUNT_RECOVERY, 'parents': ['appDataFolder']}).encode()
+        value = json.dumps({'recovery': recovery}).encode()
+        body = (f'--{boundary}\r\nContent-Type: application/json\r\n\r\n'.encode() + metadata
+                + f'\r\n--{boundary}\r\nContent-Type: application/json\r\n\r\n'.encode() + value
+                + f'\r\n--{boundary}--\r\n'.encode())
+        self.connection.api('drive', 'POST', 'upload/drive/v3/files', params={'uploadType': 'multipart'},
+            content=body, headers={'Content-Type': 'multipart/related; boundary=' + boundary})
 
     def start_cursor(self):
         return self.connection.api('drive', 'GET', 'drive/v3/changes/startPageToken').json()['startPageToken']

@@ -14,7 +14,12 @@ async function call(action: 'status' | 'connect' | 'disconnect') {
     const result = await response.json()
     if (!response.ok) throw new Error(typeof result.detail === 'string' ? result.detail : t('Google connection failed.'))
     account.value = result
-    if (action === 'connect' && result.connected) window.dispatchEvent(new Event('tracker:android-google-connected'))
+    if (action === 'connect' && result.connected) {
+      const setup = await fetch('/api/android/google/setup-sync', { method: 'POST' })
+      if (!setup.ok) { const failure = await setup.json(); throw new Error(failure.detail || t('Sync failed.')) }
+      window.dispatchEvent(new Event('tracker:android-sync-changed'))
+      window.dispatchEvent(new Event('tracker:android-google-connected'))
+    }
   } catch (reason) { error.value = reason instanceof Error ? reason.message : t('Google connection failed.') }
   finally { busy.value = false }
 }

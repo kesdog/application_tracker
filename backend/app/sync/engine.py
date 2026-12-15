@@ -149,6 +149,30 @@ class SyncEngine:
             raise SyncError('Sync key is unavailable. Unlock the native credential store')
         return decode_key(value['key'])
 
+    def enable_account_recovery(self):
+        """Keep recovery in Drive app data so sign-in can restore another device."""
+        with self.lock, Session(self.engine) as session:
+            workspace = session.get(SyncWorkspace, 1)
+            if not workspace or workspace.subject != self.transport.identity():
+                raise SyncError('The connected Google account does not match this tracker.')
+            recovery = pairing_export(workspace.workspace_id, self._key(workspace), workspace.subject)
+            self.transport.save_account_recovery(recovery)
+
+    def setup_from_account(self, label='Android'):
+        status = self.status()
+        returning = status['initialized']
+        if not returning or status.get('recovery_required'):
+            recovery = self.transport.account_recovery()
+            if not recovery and self.transport.list_files():
+                raise SyncError('Your older encrypted tracker needs an update on its existing device. Open that device and run sync once, then try again here. Your data has been kept.')
+            self.initialize(label, recovery)
+            returning = bool(recovery)
+        result = self.run(manual=True, wait=True)
+        if result.get('error'):
+            raise SyncError(result['error'])
+        self.enable_account_recovery()
+        return {'returning': returning, 'ready': True}
+
     def prepare_phone(self, label='Desktop'):
         """One human action enrolls, publishes bootstrap, and exports to the phone.
 

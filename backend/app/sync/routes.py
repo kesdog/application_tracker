@@ -92,7 +92,10 @@ def sync_router():
 
     @router.post('/run')
     def run(engine=Depends(human)):
-        return engine.run(manual=True)
+        result = engine.run(manual=True, wait=True)
+        if result.get('initialized') and not result.get('error') and hasattr(engine.transport, 'save_account_recovery'):
+            engine.enable_account_recovery()
+        return result
 
     @router.get('/conflicts')
     def conflicts(engine=Depends(human)):
