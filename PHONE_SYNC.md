@@ -2,6 +2,13 @@
 
 ## Native Android startup
 
+When sync fails, the phone displays Google's original HTTP status and known API
+reason codes. Google authorization failures also show the numeric Google Play
+services status when available. Open **Sync details → Copy report** on the startup
+error screen or under Settings → Connections → Google to share the last sync
+steps, provider codes and queue counts. The report covers the current app session;
+it excludes tokens, account identity, recovery keys, documents and message content.
+
 The full Android workspace (`android/full-workspace`) starts with Google sign-in.
 It loads account-linked tracker data automatically or continues into the normal
 welcome guide for a new account. No app password or passphrase is needed; local

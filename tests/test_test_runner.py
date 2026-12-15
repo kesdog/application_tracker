@@ -100,6 +100,7 @@ def test_frontend_import_graph_tracks_transitive_components_and_raw_assets():
 
 
 def test_ai_connections_select_auth_checks():
+    assert runner.select(['backend/app/android_sync_diagnostics.py'], graph={})[0] == {'system', 'sync'}
     assert runner.select(['backend/app/ai_connections.py'], graph={})[0] == {'auth', 'followups', 'applications', 'interviews', 'agent'}
     assert runner.select(['backend/app/ai_providers.py'], graph={})[0] == {'auth', 'followups', 'applications', 'interviews', 'agent'}
     assert runner.select(['backend/app/android_chatgpt.py'], graph={})[0] == {'auth', 'system', 'followups', 'applications', 'interviews', 'agent'}

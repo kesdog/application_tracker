@@ -16,6 +16,12 @@ Run `python scripts/build_android.py` after the frontend production build, or
 `--release` with the protected keystore environment described in RELEASING.md.
 The build verifies APK identity, signature and the exact public phone asset set.
 
+Both Android hosts retain their existing WebView when rotating or resizing, so
+the current page, unlocked session and unfinished form survive. The native content
+container keeps web controls inside the system bars, display cutout and keyboard
+insets in either orientation. The phone instrumentation test checks rotation with
+an unsaved application and verifies that the WebView stays inside those bounds.
+
 Production APKs check only `updates-android-universal.json` at startup. They verify
 the signed feed, package ID, increasing version code, download hash and existing
 APK signing certificate. Installation is optional: Update / Later / Skip this
@@ -79,6 +85,9 @@ testing only, not a release or a safe place for valuable data. It has not been
 tested with native Google consent and live Drive on a phone. It requires Google
 Play services and an Android OAuth client registered for its actual application
 ID and signing certificate. Sign-in here grants Drive app-data access, not Gmail.
+Private local builds can use `VITE_PRIMEUI_LICENSE_KEY` from the root `.env.local`;
+rebuild the frontend before packaging. Repository APKs exclude installation-local
+license values and other private configuration.
 Once Google is connected, the experimental host checks for existing compact
 sync data and offers one-time setup. Existing encrypted workspaces still require
 their private recovery export. After enrollment the foreground worker syncs

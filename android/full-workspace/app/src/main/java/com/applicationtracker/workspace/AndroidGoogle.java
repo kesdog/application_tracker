@@ -7,6 +7,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.ClearTokenRequest;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.Scope;
+import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.tasks.Tasks;
 import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
@@ -19,6 +20,7 @@ public final class AndroidGoogle {
     private CountDownLatch waiting;
     private String token;
     private boolean failed;
+    private int lastErrorCode = -1;
     public AndroidGoogle(Activity activity) { this.activity = activity; }
 
     public String authorize(boolean interactive) throws Exception {
@@ -26,7 +28,7 @@ public final class AndroidGoogle {
         final int requestCode;
         synchronized (this) {
             if (waiting != null) throw new IllegalStateException("Google authorization already in progress");
-            waiting = current; token = null; failed = false;
+            waiting = current; token = null; failed = false; lastErrorCode = -1;
             requestCode = nextRequestCode++;
             if (nextRequestCode > 30000) nextRequestCode = 4107;
             activeRequestCode = requestCode;
@@ -43,7 +45,7 @@ public final class AndroidGoogle {
                         if (!interactive || result.getPendingIntent() == null) { finish(current, null); return; }
                         try { activity.startIntentSenderForResult(result.getPendingIntent().getIntentSender(), requestCode, null, 0, 0, 0); }
                         catch (Exception error) { finish(current, null); }
-                    }).addOnFailureListener(error -> finish(current, null));
+                    }).addOnFailureListener(error -> fail(current, error));
           } catch (RuntimeException error) { finish(current, null); }
         });
         boolean completed;
@@ -70,10 +72,16 @@ public final class AndroidGoogle {
         try {
             AuthorizationResult result = Identity.getAuthorizationClient(activity).getAuthorizationResultFromIntent(data);
             finish(current, result.getAccessToken());
-        } catch (Exception error) { finish(current, null); }
+        } catch (Exception error) { fail(current, error); }
         return true;
     }
     private synchronized boolean isCurrent(CountDownLatch current) { return waiting == current && current.getCount() != 0; }
+    public synchronized int getLastErrorCode() { return lastErrorCode; }
+    private synchronized void fail(CountDownLatch current, Exception error) {
+        if (!isCurrent(current)) return;
+        if (error instanceof ApiException) lastErrorCode = ((ApiException) error).getStatusCode();
+        finish(current, null);
+    }
     public void clearToken(String value) {
         try {
             Tasks.await(Identity.getAuthorizationClient(activity).clearToken(

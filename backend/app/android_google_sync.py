@@ -13,6 +13,33 @@ from app.authorized_api import classify_response
 from app.google_connection import GoogleConnectionError
 from app.sync.drive import DriveTransport
 
+# Only Google's documented machine codes cross the UI bridge, never its raw body.
+GOOGLE_REASONS = {'authError', 'insufficientPermissions', 'forbidden', 'notFound', 'badRequest',
+    'invalid', 'invalidParameter', 'accessNotConfigured', 'SERVICE_DISABLED', 'ACCESS_TOKEN_SCOPE_INSUFFICIENT',
+    'IAM_PERMISSION_DENIED', 'rateLimitExceeded', 'userRateLimitExceeded', 'dailyLimitExceeded',
+    'storageQuotaExceeded', 'teamDriveFileLimitExceeded', 'backendError', 'appNotAuthorizedToFile'}
+GOOGLE_STATUSES = {'PERMISSION_DENIED', 'UNAUTHENTICATED', 'RESOURCE_EXHAUSTED', 'INVALID_ARGUMENT',
+    'NOT_FOUND', 'FAILED_PRECONDITION', 'UNAVAILABLE', 'INTERNAL', 'UNKNOWN'}
+
+
+def google_error_codes(response):
+    try:
+        error = response.json().get('error', {})
+        if not isinstance(error, dict):
+            return {}
+        reasons = []
+        for field in ('errors', 'details'):
+            entries = error.get(field, [])
+            if isinstance(entries, list):
+                reasons.extend(item.get('reason') for item in entries if isinstance(item, dict)
+                               and item.get('reason') in GOOGLE_REASONS)
+        result = {'reasons': sorted(set(reasons))}
+        if error.get('status') in GOOGLE_STATUSES:
+            result['google_status'] = error['status']
+        return result
+    except (ValueError, AttributeError, TypeError):
+        return {}
+
 
 class AndroidSecretStore:
     def __init__(self, native):
@@ -47,6 +74,7 @@ class AndroidGoogleDrive:
         self.subject = self.email = self.token = None
         self.expires = 0.0
         self.next_restore = 0.0
+        self.last_request = {}
         self.drive = DriveTransport(self)
 
     def connect(self, interactive=True):
@@ -73,7 +101,15 @@ class AndroidGoogleDrive:
             except ValueError:
                 raise
             except Exception:
-                raise ValueError('Google authorization failed or was cancelled. Check your connection and try again.') from None
+                try:
+                    native_code = int(self.native.getLastErrorCode())
+                except Exception:
+                    native_code = -1
+                self.last_request = {'operation': 'google_authorization', 'status': None, 'code': 'authorization'}
+                if native_code >= 0:
+                    self.last_request['native_status'] = native_code
+                label = f' (Google Play services code {native_code})' if native_code >= 0 else ''
+                raise ValueError('Google authorization failed or was cancelled' + label + '. Check your connection and try again.') from None
             return self.status()
 
     def restore(self):
@@ -127,20 +163,30 @@ class AndroidGoogleDrive:
                 self.connect(False)
             headers = dict(kwargs.pop('headers', {}))
             headers['Authorization'] = 'Bearer ' + self.token
+            operation = ('upload' if path.startswith('upload/') else 'changes' if 'changes' in path
+                         else 'list' if path == 'drive/v3/files' else 'download')
+            self.last_request = {'operation': operation, 'status': None, 'code': None}
             try:
                 with httpx.Client(transport=self.transport, timeout=30, follow_redirects=False) as client:
                     response = client.request(method, 'https://www.googleapis.com/' + path, headers=headers, **kwargs)
             except httpx.HTTPError:
+                self.last_request['code'] = 'unavailable'
                 raise ValueError('Google Drive could not be reached. Local changes remain saved.') from None
+            self.last_request['status'] = response.status_code
             if not response.is_success:
                 error = classify_response(response)
+                self.last_request['code'] = error.kind
+                self.last_request.update(google_error_codes(response))
+                reasons = ', '.join(self.last_request.get('reasons', [])) or self.last_request.get('google_status', '')
+                label = f'Google Drive: HTTP {response.status_code}' + (f' · {reasons}' if reasons else '')
                 if error.kind == 'authorization':
                     try:
                         self.native.clearToken(self.token)
                     except Exception:
                         pass  # Keep the fixed reconnect message even if Google Play is unavailable.
                     self.token, self.expires = None, 0
-                    raise GoogleConnectionError('Google authorization expired or was revoked. Reconnect Google in Settings.') from None
+                    raise GoogleConnectionError(label + '. Google authorization expired or was revoked. Reconnect Google in Settings.') from None
+                error.args = (label + '. ' + str(error),)
                 raise error
             return response
 

@@ -22,7 +22,9 @@ from app.sync.checkpoints import checkpoint_batches
 
 
 class SyncError(ValueError):
-    pass
+    def __init__(self, message, *, kind=None):
+        self.kind = kind
+        super().__init__(message)
 
 
 class SyncEngine:
@@ -31,6 +33,8 @@ class SyncEngine:
         self.engine, self.transport, self.secrets = engine, transport, secrets_store
         self.compact_cloud = compact_cloud
         self.lock = threading.Lock()
+        self.failure_kind = None
+        self.failure_type = None
 
     def status(self):
         with Session(self.engine) as session:
@@ -158,19 +162,27 @@ class SyncEngine:
             recovery = pairing_export(workspace.workspace_id, self._key(workspace), workspace.subject)
             self.transport.save_account_recovery(recovery)
 
-    def setup_from_account(self, label='Android'):
+    def setup_from_account(self, label='Android', *, progress=None):
+        step = progress or (lambda _stage: None)
+        step('start')
         status = self.status()
         returning = status['initialized']
         if not returning or status.get('recovery_required'):
+            step('account_recovery')
             recovery = self.transport.account_recovery()
+            step('cloud_discovery')
             if not recovery and self.transport.list_files():
                 raise SyncError('Your older encrypted tracker needs an update on its existing device. Open that device and run sync once, then try again here. Your data has been kept.')
+            step('local_setup')
             self.initialize(label, recovery)
             returning = bool(recovery)
+        step('transfer')
         result = self.run(manual=True, wait=True)
         if result.get('error'):
-            raise SyncError(result['error'])
+            raise SyncError(result['error'], kind=self.failure_kind)
+        step('account_backup')
         self.enable_account_recovery()
+        step('complete')
         return {'returning': returning, 'ready': True}
 
     def prepare_phone(self, label='Desktop'):
@@ -503,6 +515,8 @@ class SyncEngine:
                 session.commit()
         except Exception as exc:
             # Provider bodies may contain private data; expose fixed errors only.
+            self.failure_kind = getattr(exc, 'kind', None)
+            self.failure_type = type(exc).__name__
             from app.google_connection import GoogleConnectionError
             message = str(exc) if isinstance(exc, (SyncError, GoogleConnectionError)) else 'Sync validation or transport failed. Local data and pending edits are preserved.'
             with Session(self.engine) as session:

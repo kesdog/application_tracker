@@ -1,7 +1,9 @@
 package com.applicationtracker.phone;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.os.Bundle;
+import android.view.View;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -9,6 +11,10 @@ import android.webkit.WebViewClient;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import java.io.ByteArrayInputStream;
 
 public final class MainActivity extends Activity {
@@ -17,11 +23,21 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // Keep the entire WebView (including fixed web menus) inside system UI.
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        View content = findViewById(android.R.id.content);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (host, insets) -> {
+            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            host.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
         WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
             .addPathHandler("/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
         view = new WebView(this);
         view.getSettings().setJavaScriptEnabled(true);
         view.getSettings().setDomStorageEnabled(true);
+        view.getSettings().setUseWideViewPort(true);
         view.getSettings().setAllowFileAccess(false);
         view.getSettings().setAllowContentAccess(false);
         view.getSettings().setUserAgentString(view.getSettings().getUserAgentString() + " ApplicationTrackerAndroid/1");
@@ -39,7 +55,15 @@ public final class MainActivity extends Activity {
             updates.start();
         }
         setContentView(view);
+        ViewCompat.requestApplyInsets(content);
         view.loadUrl("https://appassets.androidplatform.net/phone/index.html");
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        // Resize the existing document; do not recreate its unlocked state or draft.
+        if (view != null) view.invalidate();
+        ViewCompat.requestApplyInsets(findViewById(android.R.id.content));
     }
 
     @Override protected void onResume() { super.onResume(); if (updates != null) updates.resume(); }

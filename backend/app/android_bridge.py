@@ -28,6 +28,8 @@ class AndroidLocalBridge:
         self._engine = engine
         self._chatgpt = chatgpt
         self._sync = sync
+        from app.android_sync_diagnostics import AndroidSyncDiagnostics
+        self._diagnostics = AndroidSyncDiagnostics()
 
     def _events(self, query):
         from sqlalchemy import func, select
@@ -81,6 +83,8 @@ class AndroidLocalBridge:
                 return httpx.Response(400, json={'detail': 'Invalid event cursor'})
         if parsed.path.startswith('/api/android/google/') and self._google:
             action = parsed.path.removeprefix('/api/android/google/')
+            if action == 'diagnostics' and method == 'GET':
+                return httpx.Response(200, json=self._diagnostics.report(self._google, self._sync), headers={'Cache-Control': 'no-store'})
             try:
                 if action == 'status' and method == 'GET':
                     result = await asyncio.to_thread(self._google.restore)
@@ -89,7 +93,19 @@ class AndroidLocalBridge:
                 elif action == 'connect' and method == 'POST':
                     result = await asyncio.to_thread(self._google.connect)
                 elif action == 'setup-sync' and method == 'POST' and self._sync:
-                    result = await asyncio.to_thread(self._sync.setup_from_account)
+                    try:
+                        result = await asyncio.to_thread(self._sync.setup_from_account, progress=self._diagnostics.step)
+                    except Exception as error:
+                        from app.sync.engine import SyncError
+                        from app.google_connection import GoogleConnectionError
+                        from app.authorized_api import AuthorizedRequestError
+                        code = self._diagnostics.fail(error)
+                        message = str(error) if isinstance(error, (SyncError, GoogleConnectionError, AuthorizedRequestError)) else 'Sync could not finish. Open Sync details and copy the report.'
+                        provider = dict(getattr(self._google, 'last_request', {}))
+                        if isinstance(provider.get('status'), int) and provider['status'] >= 400 and not message.startswith('Google Drive:'):
+                            reason = ', '.join(provider.get('reasons', [])) or provider.get('google_status') or provider.get('code', '')
+                            message = f"Google Drive: HTTP {provider['status']}" + (f' · {reason}. ' if reason else '. ') + message
+                        return httpx.Response(409, json={'detail': message, 'code': code, 'step': self._diagnostics.stage, 'provider': provider}, headers={'Cache-Control': 'no-store'})
                 elif action == 'disconnect' and method == 'POST':
                     self._google.disconnect()
                     result = self._google.status()

@@ -36,6 +36,7 @@ BACKEND_MODULES = {
     'desktop_updates': {'system'},
     'update_protocol': {'system'},
     'android_bridge': BACKEND,
+    'android_sync_diagnostics': {'system', 'sync'},
     'android_chatgpt': {'auth', 'system', 'followups', 'applications', 'interviews', 'agent'},
     'android_google_sync': {'sync', 'auth', 'system'},
     'android_runtime': BACKEND,

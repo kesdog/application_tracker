@@ -1,16 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import Button from 'primevue/button'
+import SyncDiagnostics from './SyncDiagnostics.vue'
 import { t } from '../i18n'
 import { readPreference, writePreference } from '../settings/localPreferences'
 
 const emit = defineEmits<{ ready: [] }>()
 const busy = ref(true), error = ref(''), loading = ref('Loading your app…')
+const connected = ref(false), diagnostic = ref('')
 const usedKey = 'application-tracker:android-started:v1'
 async function call(action: string, method = 'POST') {
   const response = await fetch('/api/android/google/' + action, { method })
   const data = await response.json()
-  if (!response.ok) throw new Error(data.detail || t('Google connection failed.'))
+  if (!response.ok) {
+    diagnostic.value = [data.step, data.code].filter(value => typeof value === 'string').join(' / ')
+    throw new Error(data.detail || t('Google connection failed.'))
+  }
   return data
 }
 function finish() { writePreference(usedKey, true); emit('ready') }
@@ -23,17 +28,25 @@ async function load() {
 }
 async function connect() {
   busy.value = true; error.value = ''; loading.value = 'Connecting to Google…'
-  try { await call('connect'); await load() }
+  try { const account = await call('connect'); connected.value = !!account.connected; await load() }
   catch (reason) { error.value = reason instanceof Error ? reason.message : t('Google connection failed.') }
+  finally { busy.value = false }
+}
+async function retry() {
+  if (busy.value) return
+  busy.value = true; error.value = ''; diagnostic.value = ''
+  try { await load() }
+  catch (reason) { error.value = reason instanceof Error ? reason.message : t('Sync failed.') }
   finally { busy.value = false }
 }
 onMounted(async () => {
   try {
     const account = await call('status', 'GET')
+    connected.value = !!account.connected
     if (account.connected) await load()
     else if (readPreference(usedKey) === true) finish()
   } catch (reason) {
-    if (readPreference(usedKey) === true) finish()
+    if (readPreference(usedKey) === true && !connected.value) finish()
     else error.value = reason instanceof Error ? reason.message : t('Google connection failed.')
   } finally { busy.value = false }
 })
@@ -46,8 +59,11 @@ onMounted(async () => {
       <p>{{ t('Sign in with Google to load your data and keep it in sync.') }}</p>
       <p v-if="busy" class="loading" role="status"><span class="spinner" aria-hidden="true" />{{ t(loading) }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
-      <Button v-if="!busy" type="button" @click="connect">{{ t('Continue with Google') }}</Button>
+      <p v-if="error && diagnostic">{{ t('Error code') }}: {{ diagnostic }}</p>
+      <Button v-if="!busy && connected" type="button" @click="retry">{{ t('Try sync again') }}</Button>
+      <Button v-if="!busy" type="button" :severity="connected ? 'secondary' : undefined" @click="connect">{{ connected ? t('Reconnect Google') : t('Continue with Google') }}</Button>
       <Button v-if="!busy" type="button" severity="secondary" text @click="finish">{{ t('Use offline') }}</Button>
+      <SyncDiagnostics v-if="error" />
     </section>
   </main>
 </template>

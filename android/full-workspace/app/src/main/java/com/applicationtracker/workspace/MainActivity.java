@@ -2,10 +2,12 @@ package com.applicationtracker.workspace;
 
 import android.app.Activity;
 import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.View;
 import android.util.AtomicFile;
 import android.util.Base64;
 import android.webkit.WebResourceRequest;
@@ -16,6 +18,10 @@ import android.widget.TextView;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
@@ -45,11 +51,21 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // Apply insets to the native container so web drawers and startup UI are safe too.
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        View content = findViewById(android.R.id.content);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (host, insets) -> {
+            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            host.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
         google = new AndroidGoogle(this);
         TextView status = new TextView(this);
         status.setPadding(32, 32, 32, 32);
         status.setText("Starting the local workspace…");
         setContentView(status);
+        ViewCompat.requestApplyInsets(content);
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             status.setText("Update Android System WebView to use this workspace.");
             return;
@@ -113,7 +129,15 @@ public final class MainActivity extends Activity {
             }
         });
         setContentView(view);
+        ViewCompat.requestApplyInsets(findViewById(android.R.id.content));
         view.loadUrl(ORIGIN + "/index.html");
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        // Preserve the WebView, Python workspace and in-flight native bridge requests.
+        if (view != null) view.invalidate();
+        ViewCompat.requestApplyInsets(findViewById(android.R.id.content));
     }
 
     private WebResourceResponse localGet(Uri url) {

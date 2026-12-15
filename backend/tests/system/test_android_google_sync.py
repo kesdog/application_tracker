@@ -146,8 +146,9 @@ def test_revoked_access_is_marked_disconnected_and_can_restore_silently():
 
     drive = AndroidGoogleDrive(native, secrets_store=store, transport=httpx.MockTransport(serve))
     drive.connect()
-    with pytest.raises(GoogleConnectionError, match='Reconnect Google'):
+    with pytest.raises(GoogleConnectionError, match='Reconnect Google') as failure:
         drive.list_files()
+    assert 'Google Drive: HTTP 401' in str(failure.value)
     assert drive.status()['connected'] is False
     assert native.cleared == ['first-token']
     assert drive.restore()['connected'] is True

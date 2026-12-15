@@ -1,6 +1,11 @@
 package com.applicationtracker.phone;
 
 import android.webkit.WebView;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.test.ext.junit.rules.ActivityScenarioRule;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.concurrent.CountDownLatch;
@@ -33,11 +38,46 @@ public class PhoneWorkspaceTest {
     private void passphrase() throws Exception {
         evaluate("document.querySelectorAll('input[type=password]').forEach(i => {i.value='synthetic offline phrase 2026';i.dispatchEvent(new Event('input',{bubbles:true}))})");
     }
+    private void rotate(int orientation, int expected) throws Exception {
+        activity.getScenario().onActivity(host -> host.setRequestedOrientation(orientation));
+        for (int attempt = 0; attempt < 100; attempt++) {
+            AtomicReference<Boolean> ready = new AtomicReference<>(false);
+            activity.getScenario().onActivity(host -> ready.set(host.getResources().getConfiguration().orientation == expected));
+            if (ready.get()) return;
+            Thread.sleep(100);
+        }
+        fail("Orientation did not change");
+    }
+    private void assertSafeViewport() {
+        activity.getScenario().onActivity(host -> {
+            android.view.ViewGroup content = host.findViewById(android.R.id.content);
+            WebView web = (WebView) content.getChildAt(0);
+            WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(content);
+            assertNotNull(insets);
+            Insets safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            int[] position = new int[2]; web.getLocationInWindow(position);
+            assertTrue("WebView overlaps top system UI", position[1] >= safe.top);
+            assertTrue("WebView overlaps left system UI", position[0] >= safe.left);
+            assertTrue("WebView overlaps right system UI", position[0] + web.getWidth() <= host.getWindow().getDecorView().getWidth() - safe.right);
+            assertTrue("WebView overlaps bottom system UI", position[1] + web.getHeight() <= host.getWindow().getDecorView().getHeight() - safe.bottom);
+        });
+    }
     @Test public void localWorkspaceSurvivesActivityRecreationWithoutAProvider() throws Exception {
         waitFor("!!document.querySelector('h1') && document.querySelector('h1').textContent.includes('Your phone workspace')");
         click("Create local workspace"); passphrase(); click("Create workspace");
         waitFor("document.body.textContent.includes('On this device')"); click("Add record");
         evaluate("for (const [label,value] of [['Company','Synthetic Android employer'],['Job title','Engineer'],['Email reference','Synthetic local source']]) { const l=Array.from(document.querySelectorAll('label')).find(l=>l.firstChild.textContent.trim()===label); const i=l.querySelector('input');i.value=value;i.dispatchEvent(new Event('input',{bubbles:true})); }");
+        evaluate("window.rotationDocument = 'original'");
+        rotate(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, Configuration.ORIENTATION_LANDSCAPE);
+        waitFor("innerWidth > innerHeight");
+        assertEquals("\"original\"", evaluate("window.rotationDocument"));
+        assertEquals("true", evaluate("Array.from(document.querySelectorAll('input')).some(i => i.value === 'Synthetic Android employer')"));
+        assertSafeViewport();
+        rotate(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, Configuration.ORIENTATION_PORTRAIT);
+        waitFor("innerHeight > innerWidth");
+        assertEquals("\"original\"", evaluate("window.rotationDocument"));
+        assertEquals("true", evaluate("Array.from(document.querySelectorAll('input')).some(i => i.value === 'Synthetic Android employer')"));
+        assertSafeViewport();
         click("Save on this phone"); waitFor("document.body.textContent.includes('Synthetic Android employer')");
         activity.getScenario().recreate(); waitFor("document.body.textContent.includes('Unlock offline')"); passphrase(); click("Unlock this phone");
         waitFor("document.body.textContent.includes('Synthetic Android employer')");
