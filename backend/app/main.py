@@ -29,9 +29,12 @@ def create_app(
     sync_transport=None,
     sync_store=None,
     sync_background: bool = True,
+    sync_ready=None,
+    sync_idle_poll: int = 300,
     ai_store=None,
     ai_transport=None,
     ai_verifier=None,
+    ai_chatgpt_enabled: bool = True,
 ) -> FastAPI:
     settings = settings or Settings()
     access_logger = logging.getLogger('uvicorn.access')
@@ -49,9 +52,12 @@ def create_app(
         sync_transport=sync_transport,
         sync_store=sync_store,
         sync_background=sync_background,
+        sync_ready=sync_ready,
+        sync_idle_poll=sync_idle_poll,
         ai_store=ai_store,
         ai_transport=ai_transport,
         ai_verifier=ai_verifier,
+        ai_chatgpt_enabled=ai_chatgpt_enabled,
     )
     hosted = settings.app_mode == 'hosted'
     application = FastAPI(

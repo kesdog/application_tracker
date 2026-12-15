@@ -417,7 +417,7 @@ class GoogleMailProvider:
                     return decoded[:120000]
                 except (ValueError, TypeError):
                     return ''
-            parts = part.get('parts', [])[:30]
+            parts = (part.get('parts') or [])[:30]
             if part.get('mimeType') == 'multipart/alternative':
                 # Prefer the HTML rendering for layout and posting links. The
                 # plain variant is the same message and can duplicate evidence.

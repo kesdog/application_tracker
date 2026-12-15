@@ -1,0 +1,34 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'com.applicationtracker.backendprobe'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.applicationtracker.backendprobe'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = '3.12'
+        def python = System.getenv('TRACKER_ANDROID_BUILD_PYTHON')
+        if (python) buildPython(python)
+        pip {
+            // Probe one native dependency at a time so one failure does not hide others.
+            install providers.gradleProperty('probeRequirement').getOrElse('pydantic-core==2.50.1')
+            def additional = providers.gradleProperty('probeAdditional').getOrElse('')
+            if (additional) additional.split(',').each { install it }
+            def wheelDirectory = providers.gradleProperty('probeFindLinks').getOrElse('')
+            if (wheelDirectory) { options '--find-links'; options wheelDirectory }
+            if (providers.gradleProperty('probeWithoutDeps').getOrElse('false') == 'true') options '--no-deps'
+        }
+    }
+}

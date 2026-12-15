@@ -6,6 +6,7 @@ import PrimeVue from 'primevue/config'
 import App from '../../src/App.vue'
 import Drawer from 'primevue/drawer'
 import * as api from '../../src/api'
+import AppearanceSettings from '../../src/components/settings/AppearanceSettings.vue'
 import { loadAppearance, themeMode } from '../../src/settings/appearanceStore'
 import { navigationSaveError, sidebarCollapsed, sidebarStorageKey } from '../../src/settings/navigationPreferences'
 
@@ -51,13 +52,24 @@ it('uses a closed left drawer on mobile and closes it after navigation', async (
   const wrapper = mount(App, { global, attachTo: document.body })
   await flushPromises()
   expect(document.querySelector('#workspace-sidebar')).toBeNull()
+  expect(wrapper.find('#workspace-theme').exists()).toBe(false)
   await wrapper.get('button[aria-label="Open navigation"]').trigger('click')
   await flushPromises()
+  expect(wrapper.get('button[aria-label="Close navigation"]').attributes('aria-expanded')).toBe('true')
   expect(wrapper.getComponent(Drawer).props('position')).toBe('left')
+  expect(wrapper.getComponent(Drawer).props('blockScroll')).toBe(true)
   expect(document.querySelector('#workspace-sidebar a[aria-label="All applications"] .pi-briefcase')).not.toBeNull()
   ;(document.querySelector('#workspace-sidebar a[aria-label="All applications"]') as HTMLElement).click()
   await flushPromises()
   expect(wrapper.get('button[aria-label="Open navigation"]').attributes('aria-expanded')).toBe('false')
+})
+
+it('changes the theme from appearance settings and restores each saved palette', async () => {
+  const wrapper = mount(AppearanceSettings, { global })
+  await wrapper.get('input[name="settings-theme"][value="dark"]').setValue()
+  expect(themeMode.value).toBe('dark')
+  await wrapper.get('input[name="settings-theme"][value="light"]').setValue()
+  expect(themeMode.value).toBe('light')
 })
 
 it('includes the current company in breadcrumbs and clears it on other pages', async () => {

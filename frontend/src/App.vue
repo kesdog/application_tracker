@@ -17,6 +17,8 @@ import { navigationSaveError, sidebarCollapsed, toggleSidebar } from './settings
 import { browserSession, workspaceLogin } from './auth'
 import { trackActivity } from './session/activity'
 import { request } from './api/client'
+import { isAndroidWorkspace } from './android/nativeApi'
+import { observeAndroidInvalidations } from './android/invalidations'
 const props = withDefaults(defineProps<{ hosted?: boolean }>(), { hosted: false })
 const emit = defineEmits<{ signout: []; openGuide: []; openLegal: [document: 'terms' | 'privacy'] }>()
 const Applications = defineAsyncComponent(() => import('./Applications.vue'))
@@ -44,6 +46,7 @@ const page = computed(() => currentRoute.value.page)
 const sectionTitle = computed(() => currentRoute.value.label)
 let events: EventSource | null = null
 let stopActivity: (() => void) | undefined
+let stopAndroidInvalidations: (() => void) | undefined
 
 const mobile = useMediaQuery('(max-width: 760px)')
 const mobileMenuOpen = ref(false)
@@ -70,21 +73,25 @@ onMounted(() => {
   stopActivity = trackActivity(() => request('/api/connections/google/activity', { method: 'POST' }))
   window.addEventListener('hashchange', route)
   window.addEventListener('tracker:invalidate', breadcrumbInvalidated)
-  events = new EventSource('/api/events')
-  events.addEventListener('auth.expired', () => browserSession.expire())
-  events.onerror = () => { if (props.hosted) void workspaceLogin.check() }
-  for (const topic of ['application.updated', 'application.created', 'interview.updated', 'task.updated', 'followup.updated', 'recipient.updated']) {
-    events.addEventListener(topic, (event) => window.dispatchEvent(new CustomEvent('tracker:invalidate', { detail: { topic, ...JSON.parse((event as MessageEvent).data) } })))
+  if (isAndroidWorkspace()) {
+    stopAndroidInvalidations = observeAndroidInvalidations()
+  } else {
+    events = new EventSource('/api/events')
+    events.addEventListener('auth.expired', () => browserSession.expire())
+    events.onerror = () => { if (props.hosted) void workspaceLogin.check() }
+    for (const topic of ['application.updated', 'application.created', 'interview.updated', 'task.updated', 'followup.updated', 'recipient.updated']) {
+      events.addEventListener(topic, (event) => window.dispatchEvent(new CustomEvent('tracker:invalidate', { detail: { topic, ...JSON.parse((event as MessageEvent).data) } })))
+    }
   }
 })
-onUnmounted(() => { stopActivity?.(); companyRequest++; window.removeEventListener('hashchange', route); window.removeEventListener('tracker:invalidate', breadcrumbInvalidated); events?.close() })
+onUnmounted(() => { stopActivity?.(); stopAndroidInvalidations?.(); companyRequest++; window.removeEventListener('hashchange', route); window.removeEventListener('tracker:invalidate', breadcrumbInvalidated); events?.close() })
 </script>
 
 <template>
   <div class="shell" :class="{ 'sidebar-collapsed': sidebarCollapsed && !mobile }">
     <ConfirmDialog />
     <a class="skip-link" href="#main-content" @click.prevent="mainContent?.focus()">{{ t("Skip to content") }}</a>
-    <Drawer v-if="mobile" v-model:visible="mobileMenuOpen" position="left" :header="t('My workspace')" class="mobile-navigation" :pt="{ content: { style: 'padding: 0; display: flex; flex-direction: column;' } }">
+    <Drawer v-if="mobile" v-model:visible="mobileMenuOpen" position="left" :header="t('My workspace')" :block-scroll="true" class="mobile-navigation" :style="{ width: 'min(320px, calc(100vw - 24px))', maxWidth: 'calc(100vw - 24px)' }" :pt="{ content: { style: 'padding: 0; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;' } }">
       <WorkspaceNavigation :page="page" @navigate="mobileMenuOpen = false" />
     </Drawer>
     <WorkspaceNavigation v-else :page="page" />

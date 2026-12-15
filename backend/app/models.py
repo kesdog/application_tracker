@@ -10,6 +10,28 @@ class Base(DeclarativeBase):
     pass
 
 
+class LinkedEmailScan(Base):
+    """Durable, application-bound work; a pasted reference never means processed."""
+    __tablename__ = 'linked_email_scans'
+    __table_args__ = (UniqueConstraint('application_id', 'message_id', name='uq_linked_email_message'),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    application_id: Mapped[str] = mapped_column(ForeignKey('applications.id'), index=True)
+    message_id: Mapped[str] = mapped_column(String(64))
+    reference: Mapped[str] = mapped_column(String(2048))
+    mailbox_email: Mapped[str | None] = mapped_column(String(320))
+    state: Mapped[str] = mapped_column(String(24), default='PENDING', index=True)
+    error: Mapped[str | None] = mapped_column(String(500))
+    evidence: Mapped[dict | None] = mapped_column(JSON)
+    result: Mapped[dict | None] = mapped_column(JSON)
+    application_revision: Mapped[int | None]
+    attempts: Mapped[int] = mapped_column(default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    lease_token: Mapped[str | None] = mapped_column(String(36))
+    lease_until: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at: Mapped[datetime] = mapped_column(default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
 class ApplicationStatus(str, Enum):
     SUBMITTED = "SUBMITTED"
     INTERVIEW = "INTERVIEW"

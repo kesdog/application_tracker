@@ -46,6 +46,36 @@ normally and advances its checkpoint.
 
 ## Function-by-function flow
 
+### Manually linked messages
+
+Saving a concrete Gmail message link or ID on an application, or linking a mail
+review item, now queues `linked_mail.enqueue()` in the same transaction. The
+durable `LinkedMailWorker` reads only those explicitly linked messages using the
+existing Google connection. It verifies the mailbox, message identity, current
+application revision and that the reference is still linked before writing.
+Provider calls happen outside database transactions. Failed reads remain queued;
+the application's **Linked email processing** panel shows progress and offers a
+rescan for references saved before this feature existed.
+
+`apply_evidence()` reuses the Gmail reconciliation safeguards for rejection and
+interview status. `mail_interviews.schedule()` extracts a single supported date,
+time and physical location, meeting link or telephone channel from current text.
+It uses the workspace timezone when unspecified and the message date to resolve
+a missing year; contradictory weekdays, alternatives and ambiguous DST times
+require review. `record_schedule()` creates the interview, source history and
+invalidation atomically. Retries preserve existing interview details and avoid
+duplicate records. Native Gmail sync uses the same interview writer.
+
+Unclear messages enter `AI_PENDING`. An existing usable ChatGPT or Claude
+connection classifies the bounded current body, excluding quoted history and
+attachments. No connection leaves the work visibly queued. Connected agents can
+also use `list_linked_email_reviews`, `get_linked_email_review` and
+`report_linked_email_review`; reports require a matching revision and edit
+permission, plus interview permission for interview reports. High confidence and
+exact source quotes are required for changes; conflicts remain for human review.
+AI output cannot invent an appointment or overwrite a newer human decision.
+This process never drafts or sends emails and preserves follow-up pause choices.
+
 ### Sent follow-ups
 
 Before incoming messages, Gmail sync checks sent follow-up subjects in a recent

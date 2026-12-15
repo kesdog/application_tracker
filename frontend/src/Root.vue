@@ -7,6 +7,8 @@ import UpdateNotice from './updates/UpdateNotice.vue'
 const desktopHost = document.querySelector('meta[name="tracker-client"][content="desktop"]') !== null
 import WelcomeExperience from './components/welcome/WelcomeExperience.vue'
 import ProviderSignIn from './components/auth/ProviderSignIn.vue'
+import AndroidSyncPromptHost from './android/AndroidSyncPromptHost.vue'
+import { isAndroidWorkspace } from './android/nativeApi'
 import { browserSession, workspaceLogin } from './auth'
 const welcome = ref<InstanceType<typeof WelcomeExperience> | null>(null)
 const humanSession = browserSession.state
@@ -33,8 +35,8 @@ watch(() => humanSession.authenticated, () => { googleBusy.value = false })
 
 <template>
   <UpdateNotice v-if="desktopHost" client="desktop" />
-  <template v-if="humanSession.loaded && humanSession.authenticated"><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><App :hosted="humanSession.enabled" @signout="logout" @open-guide="welcome?.openGuide()" @open-legal="document => welcome?.openLegal(document)" /></template>
-  <main v-else class="sign-in"><section><div class="mark" aria-hidden="true">{{ t("AT") }}</div><h1>{{ t("Application Tracker") }}</h1><p v-if="humanSession.checking" role="status">{{ t("Connecting to your workspace…") }}</p>
+  <template v-if="humanSession.loaded && humanSession.authenticated"><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><App :hosted="humanSession.enabled" @signout="logout" @open-guide="welcome?.openGuide()" @open-legal="document => welcome?.openLegal(document)" /><AndroidSyncPromptHost v-if="isAndroidWorkspace()" /></template>
+  <main v-else class="sign-in"><section><div class="mark" aria-hidden="true">{{ t("AT") }}</div><h1>{{ t("Application Tracker") }}</h1><p v-if="humanSession.checking" class="loading-status" role="status"><span class="loading-spinner" aria-hidden="true" />{{ t("Connecting to your workspace…") }}</p>
     <template v-else><p v-if="humanSession.error" class="auth-error" role="alert">{{ errorText(String((humanSession.error) ?? '')) }}</p><template v-if="humanSession.loaded"><h2>{{ t("Sign in to your workspace") }}</h2><ProviderSignIn :disabled="busy" @busy="googleBusy = $event" /><form @submit.prevent="login"><p class="password-caption">{{ t("Or use your workspace password") }}</p><label for="workspace-password">{{ t("Password") }}</label><input id="workspace-password" v-model="password" type="password" autocomplete="current-password" maxlength="1024" required :disabled="busy || googleBusy" /><p v-if="error" class="auth-error" role="alert">{{ errorText(String((error) ?? '')) }}</p><button type="submit" :disabled="busy || googleBusy || !password">{{ busy ? t("Signing in…") : t("Sign in") }}</button></form></template><button v-else type="button" @click="checkHumanSession">{{ t("Try again") }}</button></template>
   </section></main>
   <WelcomeExperience ref="welcome" :ready="humanSession.loaded && humanSession.authenticated" />
@@ -46,4 +48,5 @@ watch(() => humanSession.authenticated, () => { googleBusy.value = false })
 
 <style scoped>
 form>button{width:100%;min-height:48px}.password-caption{border-top:1px solid var(--at-border);padding-top:20px;font-size:14px}section{min-width:0}@media(max-width:480px){.sign-in{padding:16px}section{padding:24px 20px}}
+.loading-status{display:flex;align-items:center;gap:10px}.loading-spinner{width:18px;height:18px;flex:none;border:2px solid var(--at-border);border-top-color:var(--at-primary);border-radius:50%;animation:loading-spin .8s linear infinite}@keyframes loading-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.loading-spinner{animation:none;border-color:var(--at-primary)}}
 </style>

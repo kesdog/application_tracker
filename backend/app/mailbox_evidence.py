@@ -15,7 +15,7 @@ from app.mail_filters import sender_address
 from app.mail_scanners import ConfirmationDetails, ScanResult, scan_email
 
 CONFIRMATION_KINDS = frozenset({'APPLICATION_CONFIRMATION', 'CV_FORWARDED'})
-MAIL_CLASSIFIER_VERSION = 5
+MAIL_CLASSIFIER_VERSION = 6
 
 
 def mail_boundary_timestamp(general: dict) -> int:
@@ -49,6 +49,7 @@ class MailEvidence:
     current_text: str
     message_at: datetime | None
     scan: ScanResult
+    links: tuple[str, ...] = ()
 
     @property
     def sender(self) -> str:
@@ -121,4 +122,6 @@ def read_evidence(message: dict) -> MailEvidence:
         message_id=message['id'], thread_id=message.get('thread_id', ''), headers=headers,
         current_text=current_text,
         message_at=message_date(headers, message.get('internal_date')), scan=scan,
+        links=tuple(a['href'] for a in BeautifulSoup(current_html, 'html.parser').find_all('a', href=True)
+                    if a['href'].startswith('https://'))[:30],
     )

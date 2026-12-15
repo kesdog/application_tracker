@@ -13,7 +13,9 @@ import 'primeicons/primeicons.css'
 import './styles/theme.css'
 import './styles/workspace.css'
 import './styles/content.css'
+import { installAndroidApi } from './android/nativeApi'
 
+installAndroidApi()
 loadAppearance()
 loadLocale()
 installValidationLocale()

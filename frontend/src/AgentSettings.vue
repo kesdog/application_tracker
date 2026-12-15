@@ -15,6 +15,7 @@ import FollowUpSettings from './components/settings/FollowUpSettings.vue'
 import PhoneInstallation from './components/settings/PhoneInstallation.vue'
 import PhoneNotifications from './components/settings/PhoneNotifications.vue'
 import PhoneSetup from './components/sync/PhoneSetup.vue'
+import { isAndroidWorkspace } from './android/nativeApi'
 import { getAgentConnectionInfo, getAgentSettings, getHealth, getIntegrationStatus, regenerateAgentToken, saveAgentPermissions, type AgentConnectionInfo, type AgentPermissions, type AgentSettings, type Health, type IntegrationStatus } from './api'
 
 const settingsTab = ref('appearance')
@@ -99,7 +100,7 @@ onUnmounted(() => window.removeEventListener('hashchange', readCategory))
     ]">
       <template #appearance><LanguageSettings /><AppearanceSettings /></template>
       <template #followups><FollowUpSettings /></template>
-      <template #phone><PhoneSetup /><details class="panel"><summary>{{ t("Phone reminders") }}</summary><PhoneNotifications /></details><details class="panel"><summary>{{ t("Install on your phone") }}</summary><PhoneInstallation /></details></template>
+      <template #phone><PhoneSetup v-if="!isAndroidWorkspace()" /><p v-else><a href="#/settings?tab=connections">{{ t('Manage Google connection') }}</a></p><details class="panel"><summary>{{ t("Phone reminders") }}</summary><PhoneNotifications /></details><details class="panel"><summary>{{ t("Install on your phone") }}</summary><PhoneInstallation /></details></template>
       <template #data><WorkspaceData :open-mail-review="openMailReview" :open-publicity="openPublicity" /></template>
       <template #agent>
     <p v-if="loading" role="status">{{ t("Loading agent settings…") }}</p><p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p>

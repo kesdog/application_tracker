@@ -20,13 +20,17 @@ def test_feature_selection_includes_backend_consumers():
     assert runner.select(['backend/app/secret_store.py'], graph={})[0] == {'auth', 'agent', 'sync'}
     assert runner.select(['backend/app/application_import.py'], graph={})[0] == {'applications', 'documents', 'migrations', 'auth'}
     assert runner.select(['backend/app/documents.py'], graph={})[0] == {'documents', 'agent', 'interviews', 'auth', 'followups'}
-    assert runner.select(['backend/app/mail_reviews.py'], graph={})[0] == {'applications', 'followups', 'auth'}
+    assert runner.select(['backend/app/mail_reviews.py'], graph={})[0] == runner.MAILBOX_CONSUMERS | {'agent'}
     assert runner.select(['backend/app/workspace_routes.py'], graph={})[0] == {'applications', 'documents', 'auth', 'sync', 'migrations'}
     vendor = runner.VENDOR['toolbox']
     assert runner.select([vendor + '/test_contacts.py'], graph={}) == ({'toolbox'}, set(), False)
     assert runner.select([vendor.replace('/tests', '/src/webtoolbox/contacts.py')], graph={})[0] == {'toolbox', 'applications', 'followups', 'agent', 'system'}
     assert runner.select(['backend/app/application_sync.py'], graph={})[0] == runner.MAILBOX_CONSUMERS
     assert runner.select(['backend/app/mailbox_import.py'], graph={})[0] == runner.MAILBOX_CONSUMERS
+    for module in ('linked_mail', 'mail_interviews'):
+        assert runner.select([f'backend/app/{module}.py'], graph={})[0] == runner.MAILBOX_CONSUMERS | {'agent'}
+    for module in ('agent_ops', 'mcp_server'):
+        assert runner.select([f'backend/app/{module}.py'], graph={})[0] == {'agent', 'posting', 'followups', 'auth', 'applications', 'interviews'}
     back, front, tooling = runner.select(['backend/app/push.py', 'backend/app/exports.py'], graph={})
     assert back == {'notifications', 'documents', 'applications', 'dashboard'}
     assert front == set() and not tooling
@@ -58,7 +62,7 @@ def test_feature_selection_includes_backend_consumers():
 
 
 def test_mail_scanner_package_selects_all_runtime_consumers():
-    expected = {'applications', 'posting', 'agent', 'sync', 'activity', 'migrations', 'auth', 'system', 'followups'}
+    expected = {'applications', 'posting', 'agent', 'sync', 'activity', 'migrations', 'auth', 'system', 'followups', 'interviews'}
     for module in ('__init__', 'models', 'languages', 'providers', 'another_provider'):
         assert runner.select([f'backend/app/mail_scanners/{module}.py'], graph={})[0] == expected
 
@@ -66,7 +70,7 @@ def test_mail_scanner_package_selects_all_runtime_consumers():
 def test_http_adapters_select_route_consumers_and_shared_composition():
     expected = {
         'dependencies': runner.BACKEND,
-        'applications': {'applications', 'posting', 'auth', 'sync', 'agent', 'system'},
+        'applications': {'applications', 'posting', 'auth', 'sync', 'agent', 'system', 'interviews'},
         'followups': {'followups', 'auth', 'agent', 'notifications', 'sync'},
         'connections': {'auth', 'agent', 'sync', 'followups', 'system'},
         'documents': {'documents', 'followups', 'auth', 'agent'},
@@ -80,7 +84,7 @@ def test_http_adapters_select_route_consumers_and_shared_composition():
 
 
 def test_mailbox_pipeline_modules_select_their_runtime_consumers():
-    expected = {'applications', 'sync', 'activity', 'migrations', 'followups', 'auth', 'system'}
+    expected = runner.MAILBOX_CONSUMERS
     for module in ('application_sync', 'mailbox_scan', 'mailbox_import', 'mailbox_evidence', 'mailbox_matching', 'mailbox_sent'):
         assert runner.select([f'backend/app/{module}.py'], graph={})[0] == expected
     assert runner.select(['backend/app/mail_filters.py'], graph={})[0] == expected | {'posting', 'agent'}
@@ -96,7 +100,9 @@ def test_frontend_import_graph_tracks_transitive_components_and_raw_assets():
 
 
 def test_ai_connections_select_auth_checks():
-    assert runner.select(['backend/app/ai_connections.py'], graph={})[0] == {'auth', 'followups'}
+    assert runner.select(['backend/app/ai_connections.py'], graph={})[0] == {'auth', 'followups', 'applications', 'interviews', 'agent'}
+    assert runner.select(['backend/app/ai_providers.py'], graph={})[0] == {'auth', 'followups', 'applications', 'interviews', 'agent'}
+    assert runner.select(['backend/app/android_chatgpt.py'], graph={})[0] == {'auth', 'system', 'followups', 'applications', 'interviews', 'agent'}
 
 
 def test_google_identity_selects_both_logins_and_authorized_provider_consumers():
@@ -104,6 +110,9 @@ def test_google_identity_selects_both_logins_and_authorized_provider_consumers()
 
 
 def test_shared_and_unknown_files_fall_back_to_full_affected_layer():
+    assert runner.select(['backend/app/android_bridge.py'], graph={})[0] == runner.BACKEND
+    assert runner.select(['backend/app/android_google_sync.py'], graph={})[0] == {'sync', 'auth', 'system'}
+    assert runner.select(['backend/app/android_runtime.py'], graph={})[0] == runner.BACKEND
     assert runner.select(['backend/app/models.py'], graph={})[0] == runner.BACKEND
     assert runner.select(['backend/app/new_service.py'], graph={})[0] == runner.BACKEND
     assert runner.select(['frontend/src/new-component.vue'], graph={})[1] == runner.FRONTEND

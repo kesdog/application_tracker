@@ -5,6 +5,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'v
 import Button from 'primevue/button'
 import { ApiRequestError } from '../../api'
 import { connectClaude, disconnectAI, getAIConnections, getAIModels, startChatGPT, testAI, type AIConnections, type AIProvider } from '../../aiConnections'
+import { isAndroidWorkspace } from '../../android/nativeApi'
 
 const connections = ref<AIConnections | null>(null)
 const emit = defineEmits<{ connector: [provider: AIProvider] }>()
@@ -60,6 +61,7 @@ function load() { return perform(async () => {
 }) }
 function chatgpt() { return perform(async () => {
   const result = await startChatGPT(account.value)
+  if (isAndroidWorkspace()) notice.value = t("Finish sign-in in your browser, then return to Application Tracker.")
   window.location.assign(result.authorization_url)
 }) }
 function claude() { return perform(async () => {
@@ -130,8 +132,9 @@ onUnmounted(() => {
           <div class="actions"><Button type="button" class="chatgpt-signin" :disabled="busy" @click="chatgpt"><img class="chatgpt" :src="'/icons/chatgpt.svg'" alt="" width="22" height="22" />{{ reauthorizing ? t("Re-oath") : t("Continue with ChatGPT") }}</Button><Button v-if="connections.chatgpt.connected" type="button" severity="secondary" :disabled="busy" @click="disconnect('chatgpt')">{{ t("Disconnect ChatGPT") }}</Button></div>
           <p v-if="connections.chatgpt.connected && !connections.chatgpt.can_use" role="alert">{{ t("Your identity is connected, but ChatGPT plan usage was not granted. Use Re-oath to review permissions.") }}</p>
         </template>
+        <p v-else-if="isAndroidWorkspace()">{{ t("ChatGPT sign-in is not available on Android yet. Your desktop connection is separate; local tracking and Google sync remain available.") }}</p>
         <p v-else>{{ t("Direct ChatGPT linking is available in the local installation at http://127.0.0.1. For this workspace, use the ChatGPT connector setup below.") }}</p>
-        <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">{{ t("Manage ChatGPT usage and app access") }}</a>
+        <a v-if="!isAndroidWorkspace()" href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">{{ t("Manage ChatGPT usage and app access") }}</a>
       </section>
       <section class="provider" :aria-labelledby="`${id}-claude-title`">
         <h4 :id="`${id}-claude-title`"><img :src="'/icons/claude.svg'" alt="" width="24" height="24" />{{ t("Claude") }}</h4>

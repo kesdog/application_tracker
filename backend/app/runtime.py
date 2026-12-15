@@ -33,9 +33,12 @@ def create_lifespan(
     sync_transport=None,
     sync_store=None,
     sync_background: bool = True,
+    sync_ready=None,
+    sync_idle_poll: int = 300,
     ai_store=None,
     ai_transport=None,
     ai_verifier=None,
+    ai_chatgpt_enabled: bool = True,
 ):
     supplied_mail_provider = mail_provider
 
@@ -54,6 +57,8 @@ def create_lifespan(
         sync_worker = None
         sync_task = None
         application_sync = None
+        linked_mail_worker = None
+        linked_mail_task = None
         try:
             migrate_database(engine)
             application.state.human_sessions = human_auth.HumanSessionManager(engine, settings)
@@ -65,17 +70,21 @@ def create_lifespan(
             protected_ai_store = ai_store or (NativeAISecretStore(settings.app_data_dir, google.store)
                 if isinstance(google.store, google_connection.NativeSecretStore) else google.store)
             application.state.ai_connections = AIConnections(settings, protected_ai_store,
-                transport=ai_transport, verifier=ai_verifier)
+                transport=ai_transport, verifier=ai_verifier, chatgpt_enabled=ai_chatgpt_enabled)
             application.state.google_client_setup = google.setup
             application.state.google_workspace_login = GoogleWorkspaceLogin(settings, application.state.human_sessions,
                 application.state.human_login.limiter, google.verifier)
             application.state.sync = SyncEngine(engine, sync_transport or DriveTransport(google), sync_store or google.store)
             application.state.sync_probe = LiveSyncProbe(DriveTransport(google), lambda: settings.google_client_id)
             if sync_background:
-                sync_worker = SyncWorker(application.state.sync)
+                sync_worker = SyncWorker(application.state.sync, ready=sync_ready, idle_poll=sync_idle_poll)
                 sync_task = asyncio.create_task(sync_worker.run())
             mail_provider = supplied_mail_provider or google_connection.GoogleMailProvider(google)
             application.state.mail_provider = mail_provider
+            from app.linked_mail import LinkedMailWorker
+            linked_mail_worker = LinkedMailWorker(engine, settings, google, mail_provider, application.state.ai_connections)
+            application.state.linked_mail = linked_mail_worker
+            linked_mail_task = asyncio.create_task(linked_mail_worker.run())
             application_sync = ApplicationSync(engine, settings, google, mail_provider, application.state.sync)
             application.state.application_sync = application_sync
             with Session(engine) as session:
@@ -103,6 +112,9 @@ def create_lifespan(
             investigation_worker.start()
             yield
         finally:
+            if linked_mail_worker and linked_mail_task:
+                linked_mail_worker.stop.set()
+                await linked_mail_task
             if application_sync:
                 await asyncio.to_thread(application_sync.close)
             if sync_worker and sync_task:

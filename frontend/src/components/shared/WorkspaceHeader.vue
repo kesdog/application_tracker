@@ -17,7 +17,7 @@ const props = defineProps<{
 }>()
 const dark = defineModel<boolean>('dark', { required: true })
 const emit = defineEmits<{ toggleNavigation: []; signout: []; resetSection: [] }>()
-const navigationLabel = computed(() => t(props.mobile ? 'Open navigation' : props.collapsed ? 'Expand sidebar' : 'Collapse sidebar'))
+const navigationLabel = computed(() => t(props.mobile ? (props.collapsed ? 'Open navigation' : 'Close navigation') : props.collapsed ? 'Expand sidebar' : 'Collapse sidebar'))
 const pageIcon = computed(() => workspaceRoute(props.href).icon)
 </script>
 
@@ -52,7 +52,7 @@ const pageIcon = computed(() => workspaceRoute(props.href).icon)
         <span class="current-section" :title="section" :aria-label="section" aria-current="page"><span>{{ section }}</span></span>
       </template>
     </nav>
-    <div class="theme-control">
+    <div v-if="!mobile" class="theme-control">
       <label for="workspace-theme">
         <i :class="dark ? 'pi pi-moon' : 'pi pi-sun'" aria-hidden="true" />
         <span>{{ dark ? t('Dark · Midnight') : t('Light · Paper') }}</span>

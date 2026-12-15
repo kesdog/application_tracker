@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.0 — Android workspace previews and linked-mail updates
+
+- Add the experimental ARM64 Android workspace host with an in-process Python API, device-local credentials, native Google Drive consent and browser-based ChatGPT sign-in.
+- Extend encrypted sync projections and merge coverage, and improve automatic sync recovery and progress reporting.
+- Add linked-email scan queues, interview extraction and mail-classification improvements while retaining review for ambiguous evidence.
+- Separate AI provider adapters and improve Android routing, connection settings and workspace navigation.
+- Include downloadable lightweight phone-client and full-workspace preview APKs with checksums in `apks/`.
+
+Android downloads are debug-signed test builds. Live sign-in, installation and multi-device behavior still require physical-device acceptance.
+
 ## 0.15.0 — Android phone CI and targeted updates
 
 - Build, lint, test and verify the phone-client APK in CI, with a separate preview

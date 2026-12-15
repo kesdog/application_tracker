@@ -8,6 +8,17 @@ from app.main import create_app
 
 
 @pytest.fixture(autouse=True)
+def offline_default_linked_mail_worker(monkeypatch):
+    """Feature tests drive their worker explicitly; unrelated tests never read mail."""
+    from app.linked_mail import LinkedMailWorker
+
+    async def wait_for_shutdown(self):
+        await self.stop.wait()
+
+    monkeypatch.setattr(LinkedMailWorker, 'run', wait_for_shutdown)
+
+
+@pytest.fixture(autouse=True)
 def offline_default_recipient_scheduler(monkeypatch):
     """Automatic recipient jobs must never use public web providers in routine tests."""
     from app.recipient_discovery import RecipientScheduler

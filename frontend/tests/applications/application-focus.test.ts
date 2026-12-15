@@ -9,7 +9,7 @@ import * as api from '../../src/api'
 vi.mock('../../src/api', async original => ({ ...await original<typeof import('../../src/api')>(), getApplication: vi.fn(), getDashboard: vi.fn(), updateApplication: vi.fn() }))
 vi.mock('primevue/useconfirm', () => ({ useConfirm: () => ({ require: vi.fn() }) }))
 enableAutoUnmount(afterEach)
-const global = { plugins: [[PrimeVue, { unstyled: true }] as [typeof PrimeVue, { unstyled: boolean }]], stubs: { ApplicationWork: true, ApplicationTimeline: true, ApplicationDocuments: true, ApplicationInterviews: true, PostingReview: true } }
+const global = { plugins: [[PrimeVue, { unstyled: true }] as [typeof PrimeVue, { unstyled: boolean }]], stubs: { ApplicationWork: true, ApplicationTimeline: true, ApplicationDocuments: true, ApplicationInterviews: true, LinkedEmailStatus: true, PostingReview: true } }
 const record = { id: 'app-1', revision: 1, company: 'Example', job_title: 'Engineer', date_applied: '2026-10-01', job_url: 'https://example.com/job?ref=original', email_reference: 'https://mail.google.com/mail/u/0/#all/abc\nMessage-ID: <two@example.com>', status: 'SUBMITTED', outcome: null, posting_status: 'LIVE', phone_number: null, contact_type: 'EMAIL', contact_email: 'hr@example.com', description: 'Long role description', requirements: 'Long requirements', followup_delay_days: null, max_followup_suggestions: null } as api.Application
 beforeEach(() => {
   vi.stubGlobal('matchMedia', vi.fn().mockImplementation(query => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))

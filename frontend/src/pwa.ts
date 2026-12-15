@@ -1,11 +1,13 @@
 import { t } from './i18n'
 import { reactive } from 'vue'
+import { isAndroidWorkspace } from './android/nativeApi'
 
 interface InstallEvent extends Event { prompt(): Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }
 export const phoneShell = reactive({ available: false, installed: false, message: '' })
 let installEvent: InstallEvent | null = null
 
 export function registerPhoneShell() {
+  if (isAndroidWorkspace()) { phoneShell.installed = true; return }
   phoneShell.installed = window.matchMedia("(display-mode: standalone)").matches || !!(navigator as Navigator & { standalone?: boolean }).standalone
   window.addEventListener('beforeinstallprompt', event => {
     event.preventDefault(); installEvent = event as InstallEvent; phoneShell.available = true

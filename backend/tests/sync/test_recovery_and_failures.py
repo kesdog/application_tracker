@@ -99,6 +99,42 @@ def test_background_debounce_and_backoff_do_not_block_local_edits(replicas):
     assert not worker.due()
 
 
+def test_background_sync_waits_for_the_android_connection(replicas):
+    left, _, _, _ = paired(replicas)
+    ready = [False]
+    worker = SyncWorker(left, clock=lambda: 1000, ready=lambda: ready[0])
+    assert not worker.due()
+    ready[0] = True
+    assert worker.due()
+
+
+def test_background_worker_publishes_phone_changes_without_manual_sync(replicas, monkeypatch):
+    import asyncio
+    left, phone, entity_id, _ = paired(replicas)
+    update(phone, entity_id, company='Phone automatic update')
+
+    async def run_once(replica):
+        loop = asyncio.get_running_loop()
+        worker = SyncWorker(replica, ready=lambda: True, idle_poll=30)
+        original = replica.run
+
+        def publish_and_stop():
+            try:
+                return original()
+            finally:
+                loop.call_soon_threadsafe(worker.stop.set)
+
+        monkeypatch.setattr(replica, 'run', publish_and_stop)
+        await asyncio.wait_for(worker.run(), timeout=10)
+
+    async def run_both():
+        await run_once(phone)
+        await run_once(left)
+
+    asyncio.run(run_both())
+    assert state(left, entity_id)['company'] == 'Phone automatic update'
+
+
 def test_background_worker_recovers_after_a_failed_check_without_logging_secrets(monkeypatch, caplog):
     import asyncio
     from types import SimpleNamespace

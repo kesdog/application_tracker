@@ -15,6 +15,20 @@ before beginning authorization. The callback is
 `/api/connections/ai/chatgpt/callback`. This direct flow is intentionally unavailable
 in hosted mode; hosted users can use the existing MCP connector setup instead.
 
+Android has an experimental system-browser sign-in using a short-lived listener
+bound to the phone's loopback interface and the same open-source registration
+flow. Return to the app after finishing in the browser. Actual OpenAI consent and
+the browser callback still require physical-device acceptance; offline tests do
+not establish that OpenAI permits this flow on Android. OpenAI's documented
+mobile flow uses an OAuth public client with the exact
+HTTPS callback registered, an Android App Link on a domain controlled by the app
+owner, and the domain's Digital Asset Links file listing the package and signing
+certificate. The app must start authorization in the system browser, validate
+state, PKCE and the ID token, and handle the returned link. Configuring a Google
+OAuth client does not configure this OpenAI client. OpenAI may need to enable
+OAuth apps for the organization; identity sign-in and permission to use a
+ChatGPT plan for inference are separate grants.
+
 The tracker registers as **Application Tracker**, persists its own stable host
 identifier, and uses `dynamic_agent_client` only for a new registration. Each
 verified account retains its issued client ID. Returning authorization reuses that
@@ -77,6 +91,8 @@ checks; mocks do not establish these.
 Official references checked 27 October 2026:
 
 - [OpenAI registration and sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+- [OpenAI Android and iOS sign-in](https://developers.openai.com/siwc/native-mobile)
+- [Request an OpenAI OAuth client](https://developers.openai.com/siwc/request-client-id)
 - [OpenAI account sessions and refresh](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)
 - [OpenAI models and inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 - [OpenAI usage errors and recovery](https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery)

@@ -6,7 +6,7 @@ import Button from 'primevue/button'
 import ColorPicker from 'primevue/colorpicker'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
-import { appearance, appearanceSaveError, applyAppearancePreset, resetAppearance, updateAppearance } from '../../settings/appearanceStore'
+import { appearance, appearanceSaveError, applyAppearancePreset, resetAppearance, setThemeMode, themeMode, updateAppearance } from '../../settings/appearanceStore'
 import { appearancePresets } from '../../settings/appearancePresets'
 import { appearanceColors, type AppearanceColor } from '../../settings/appearanceDefaults'
 import { contrastRatio } from '../../settings/colorContrast'
@@ -49,11 +49,16 @@ function clearDrafts() {
 function selectPreset(id: string) {
   if (applyAppearancePreset(id)) clearDrafts()
 }
+function selectMode(mode: 'light' | 'dark') {
+  setThemeMode(mode)
+  clearDrafts()
+}
 </script>
 
 <template>
   <section class="appearance-panel" aria-labelledby="appearance-title">
     <div class="appearance-heading"><div><h3 id="appearance-title">{{ t("Appearance") }}</h3><p>{{ t("Changes preview immediately and are saved in this browser.") }}</p></div><Button :label="t('Reset appearance')" severity="secondary" outlined @click="reset" /></div>
+    <fieldset class="theme-mode"><legend>{{ t("Choose an appearance") }}</legend><label><input type="radio" name="settings-theme" value="light" :checked="themeMode === 'light'" @change="selectMode('light')" /> {{ t("Light · Paper") }}</label><label><input type="radio" name="settings-theme" value="dark" :checked="themeMode === 'dark'" @change="selectMode('dark')" /> {{ t("Dark · Midnight") }}</label></fieldset>
     <div class="preset-field"><label for="appearance-preset">{{ t("Theme preset") }}</label><Select input-id="appearance-preset" :model-value="currentPreset" :options="appearancePresets" option-label="label" option-value="id" :placeholder="t('Custom colors')" @update:model-value="selectPreset" /><p>{{ t("Start with a preset, then adjust any color below.") }}</p></div>
     <div class="appearance-preview" :aria-label="t('Appearance preview')"><strong>{{ t("Your workspace") }}</strong><span>{{ t("Text and surface preview") }}</span><a href="#/applications">{{ t("View applications") }}</a></div>
     <div v-if="warnings.length" class="at-message warning" role="status"><strong>{{ t("Some colors may be difficult to read.") }}</strong><ul><li v-for="pair in warnings" :key="pair.label">{{ messageText(String((pair.label) ?? '')) }}: {{ pair.ratio.toFixed(2) }}{{ t(":1 contrast (4.5:1 recommended).") }}</li></ul></div>
@@ -71,6 +76,9 @@ function selectPreset(id: string) {
 <style scoped>
 .appearance-panel { background:var(--at-surface); border:1px solid var(--at-border); border-radius:8px; padding:24px; margin:20px 0; }
 .appearance-heading { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+.theme-mode { display:flex; flex-wrap:wrap; gap:12px; border:0; padding:0; margin:20px 0 0; }
+.theme-mode legend { font-weight:600; margin-bottom:8px; }
+.theme-mode label { display:flex; align-items:center; gap:8px; min-height:44px; padding:10px 12px; border:1px solid var(--at-border); border-radius:8px; cursor:pointer; }
 .preset-field { margin-top:16px; }.preset-field label { display:block; font-size:13px; font-weight:600; margin-bottom:7px; }.preset-field :deep(.p-select) { width:220px; max-width:100%; }
 p { color:var(--at-text-muted); font-size:14px; }
 .appearance-preview { display:flex; flex-wrap:wrap; gap:16px; align-items:center; padding:16px; margin:16px 0; background:var(--at-background); border:1px solid var(--at-border); border-radius:6px; }

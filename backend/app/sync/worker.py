@@ -11,8 +11,8 @@ from app.sync.models import SyncOutbox, SyncWorkspace
 
 
 class SyncWorker:
-    def __init__(self, sync, *, clock=time.monotonic):
-        self.sync, self.clock = sync, clock
+    def __init__(self, sync, *, clock=time.monotonic, ready=None, idle_poll=300):
+        self.sync, self.clock, self.ready, self.idle_poll = sync, clock, ready, idle_poll
         self.stop = asyncio.Event()
         self.last_poll = -float('inf')
         self.last_pending, self.changed_at = 0, 0.0
@@ -23,10 +23,12 @@ class SyncWorker:
             if not workspace or workspace.restored or (workspace.retry_at and workspace.retry_at > utc_now()):
                 return False
             pending = session.scalar(select(func.count()).select_from(SyncOutbox).where(SyncOutbox.uploaded.is_(False))) or 0
+        if self.ready and not self.ready():
+            return False
         now = self.clock()
         if pending != self.last_pending:
             self.last_pending, self.changed_at = pending, now
-        return (pending > 0 and now - self.changed_at >= 3) or now - self.last_poll >= (120 if pending else 300)
+        return (pending > 0 and now - self.changed_at >= 3) or now - self.last_poll >= (min(120, self.idle_poll) if pending else self.idle_poll)
 
     async def run(self):
         while not self.stop.is_set():

@@ -278,6 +278,10 @@ def decide(session, google, settings, message_id, data):
                          occurred_at=receipt.message_at, metadata={'gmail_message_id': message_id})
         record_event(session, parent.id, 'MAIL_REVIEWED', 'Email linked after human review', metadata={'gmail_message_id': message_id})
         receipt.state, receipt.application_id, receipt.reason = 'APPLIED', parent.id, ''
+        # Linking a review item must use the same classification path as pasting
+        # a reference, even if this message link was already on the application.
+        from app.linked_mail import enqueue
+        enqueue(session, parent, force=True)
     session.commit()
     result = {'state': receipt.state, 'application_id': receipt.application_id}
     if data.action == 'create' and parent is not None:

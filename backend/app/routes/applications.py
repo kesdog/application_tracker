@@ -36,6 +36,19 @@ def create_router(application: FastAPI, settings: Settings) -> APIRouter:
     def list_applications(filters: ApplicationFilters = Depends(), session: Session = Depends(get_session)):
         return applications.list_applications(session, filters)
 
+    @routes.get('/api/applications/{application_id}/linked-emails')
+    def linked_email_status(application_id: str, session: Session = Depends(get_session)):
+        from app.linked_mail import list_jobs
+        return list_jobs(session, application_id)
+
+    @routes.post('/api/applications/{application_id}/linked-emails/scan')
+    def scan_linked_emails(application_id: str, session: Session = Depends(get_session)):
+        from app.linked_mail import enqueue, list_jobs
+        app = applications.get_application(session, application_id)
+        enqueue(session, app, force=True)
+        session.commit()
+        return list_jobs(session, application_id)
+
     @routes.get("/api/applications/{application_id}", response_model=ApplicationRead)
     def get_application(application_id: str, session: Session = Depends(get_session)):
         return applications.get_application(session, application_id)

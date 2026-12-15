@@ -26,6 +26,7 @@ from app.dashboard_schemas import DashboardRead
 
 
 PERMISSION_FOR = {
+    'list_linked_email_reviews': 'read', 'get_linked_email_review': 'read', 'report_linked_email_review': 'edit',
     "search_mail": "read", "get_mail_message": "read",
     "get_recipient_settings": "read", "update_recipient_settings": "edit",
     "get_recipient_research": "read", "queue_recipient_research": "edit",
@@ -127,7 +128,27 @@ def _invoke(
     actor = {"actor_type": ActorType.AGENT, "actor_reference": "agent-token"}
     topic = None
 
-    if operation in {'search_mail', 'get_mail_message'}:
+    if operation in {'list_linked_email_reviews', 'get_linked_email_review', 'report_linked_email_review'}:
+        from app import linked_mail
+        from app.models import LinkedEmailScan, AgentCredential
+        if operation == 'list_linked_email_reviews':
+            result = linked_mail.list_jobs(session, application_id)
+        elif operation == 'get_linked_email_review':
+            row = session.get(LinkedEmailScan, args['job_id'])
+            if row is None:
+                raise applications.ApplicationNotFound('Linked email review not found')
+            applications.get_application(session, row.application_id)
+            result = linked_mail.read_job(row, detail=True)
+        else:
+            classification = linked_mail.Classification.model_validate(args['classification'])
+            if classification.kind == 'INTERVIEW' and token_fingerprint:
+                credential = session.get(AgentCredential, 1)
+                if not credential.permissions.get('interviews'):
+                    from app.agent_errors import AgentApiError
+                    raise AgentApiError('PERMISSION_DENIED', 'Agent interview permission is required for interview classification', 403)
+            result = linked_mail.resolve(session, settings, args['job_id'], args['expected_revision'], classification)
+            topic = 'application.updated'
+    elif operation in {'search_mail', 'get_mail_message'}:
         if not isinstance(mail_provider, google_connection.GoogleMailProvider):
             raise google_connection.GoogleConnectionError('Connect Google in Settings to use mailbox lookup.')
         if operation == 'search_mail':

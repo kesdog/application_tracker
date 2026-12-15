@@ -51,20 +51,26 @@
   }
   @media (max-width:760px) {
     .shell { flex-direction:column; }
-    .workspace > main { margin:24px auto; padding-inline:16px; }
-    .topbar { min-height:64px; padding:10px 16px; gap:10px; }
+    .workspace > main { margin:24px auto; padding-left:max(16px, env(safe-area-inset-left)); padding-right:max(16px, env(safe-area-inset-right)); }
+    .topbar { min-height:64px; padding:10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left)); gap:10px; }
+    .sidebar-toggle { min-width:44px; min-height:44px; }
     .page-context { flex:1; }
     .breadcrumbs a { flex-shrink:1; }
     .breadcrumbs { gap:4px 6px; }
     .breadcrumbs .breadcrumb-page { flex:0 0 44px; min-height:44px; justify-content:center; }
-    .theme-control { gap:8px; }
-    .theme-control label i { display:none; }
-    .mobile-navigation { width:min(320px,88vw); }
-    .mobile-navigation .sidebar { width:100%; flex:1; height:auto; position:static; padding:16px 14px; border:0; }
+    .mobile-navigation { max-height:100dvh; }
+    .mobile-navigation .sidebar { width:100%; flex:0 0 auto; min-height:100%; height:auto; position:static; overflow:visible; padding:16px max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); border:0; }
+    .mobile-navigation .primary-nav a, .mobile-navigation .settings-nav a { white-space:normal; overflow-wrap:anywhere; }
     .mobile-navigation .brand { padding-bottom:24px; }
-    .workspace-footer { padding:20px 16px; align-items:flex-start; }
-    .workspace-footer nav { gap:0; }
-    .workspace-footer .p-button { padding:8px; }
+    .workspace-footer { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; padding:20px max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+    .workspace-footer nav { display:flex; flex-direction:column; align-items:stretch; gap:0; }
+    .workspace-footer .p-button:not(.p-button-icon-only) { width:100%; justify-content:flex-start; padding:8px 0; text-align:left; }
+    .workspace-footer .p-button .p-button-label { flex:0 1 auto; text-align:left; }
   }
   @media (prefers-reduced-motion:reduce) { .sidebar { transition:none; } }
+}
+
+/* PrimeVue's runtime button rules are unlayered; keep footer labels aligned. */
+@media (max-width:760px) {
+  .workspace-footer .p-button:not(.p-button-icon-only) { padding-inline:0; }
 }

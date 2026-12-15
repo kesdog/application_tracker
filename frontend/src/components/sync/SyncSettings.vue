@@ -1,22 +1,24 @@
 <script setup lang="ts">
 import { t, messageText, fieldLabel, errorText, intlLocale } from '../../i18n'
 
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import Button from 'primevue/button'
 import PhoneCompatibility from './PhoneCompatibility.vue'
 import PhonePairingLink from './PhonePairingLink.vue'
 import { syncClient, type SyncStatus, type SyncConflict, type CompactState } from '../../syncClient'
+import { isAndroidWorkspace } from '../../android/nativeApi'
 
 defineProps<{ driveReady: boolean; accountEmail?: string | null }>()
 const status = ref<SyncStatus | null>(null)
 const conflicts = ref<SyncConflict[]>([])
 const choices = ref<Record<string, CompactState>>({})
-const label = ref('Desktop')
+const label = ref(isAndroidWorkspace() ? 'Android' : 'Desktop')
 const pairing = ref('')
 const recovery = ref('')
 const consent = ref(false)
 const confirmed = ref<Record<string, boolean>>({})
 const busy = ref(false)
+const progress = ref('')
 const error = ref('')
 async function load() {
   status.value = await syncClient.status()
@@ -29,10 +31,10 @@ async function load() {
   }
   choices.value = nextChoices; confirmed.value = nextConfirmed
 }
-async function perform(action: () => Promise<void>) {
-  busy.value = true; error.value = ''
+async function perform(action: () => Promise<void>, label = 'Loading sync information…') {
+  busy.value = true; error.value = ''; progress.value = label
   try { await action() } catch (reason) { error.value = reason instanceof Error ? reason.message : t("Sync failed.") }
-  finally { busy.value = false }
+  finally { busy.value = false; progress.value = '' }
 }
 function initialize() { return perform(async () => {
   if (!consent.value) return
@@ -40,7 +42,7 @@ function initialize() { return perform(async () => {
   recovery.value = result.recovery_export; pairing.value = ''; consent.value = false
   await load()
 }) }
-function run() { return perform(async () => { status.value = await syncClient.run(); await load() }) }
+function run() { return perform(async () => { status.value = await syncClient.run(); await load() }, 'Synchronizing…') }
 function resolve(conflict: SyncConflict) { return perform(async () => {
   if (!confirmed.value[conflict.id]) return
   await syncClient.resolve(conflict, choices.value[conflict.id]!)
@@ -56,21 +58,25 @@ function valueLabel(field: string, value: unknown): string {
   if (value === null || value === undefined) return t('Empty')
   return ['status', 'outcome', 'channel', 'type', 'remote_policy', 'contract_type'].includes(field) ? messageText(String(value)) : String(value)
 }
-onMounted(() => perform(load))
+function syncChanged() { void perform(load) }
+onMounted(() => { void perform(load); window.addEventListener('tracker:android-sync-changed', syncChanged) })
+onUnmounted(() => window.removeEventListener('tracker:android-sync-changed', syncChanged))
 </script>
 
 <template>
   <section class="sync-panel" aria-labelledby="compact-sync-title">
     <h3 id="compact-sync-title">{{ t("Encrypted compact sync") }}</h3>
-    <PhonePairingLink :drive-ready="driveReady" :account-email="accountEmail" @prepared="status = $event" />
+    <p v-if="busy" class="sync-progress" role="status" aria-live="polite"><span class="sync-spinner" aria-hidden="true" />{{ t(progress) }}</p>
+    <PhonePairingLink v-if="!isAndroidWorkspace()" :drive-ready="driveReady" :account-email="accountEmail" @prepared="status = $event" />
     <details><summary>{{ t('About encrypted sync') }}</summary>
       <p>{{ t("Synchronize application summaries, tasks, interview schedules and follow-up state through your Google account. Documents, notes, contacts, message content and Google credentials stay on their device.") }}</p>
       <p>{{ t('Uploaded changes reach another device when it checks Drive. Pair the independent phone app using your saved recovery export. Compact sync does not replace portable backups; journal deletion is disabled.') }}</p>
-      <p><a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></p>
+      <p v-if="!isAndroidWorkspace()"><a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></p>
     </details>
     <p v-if="!driveReady">{{ t("Connect Google with Drive app data permission to enable sync.") }}</p>
-    <details v-if="status && (!status.initialized || status.recovery_required)"><summary>{{ t('Advanced setup and recovery') }}</summary>
+    <details v-if="status && (!status.initialized || status.recovery_required)" :open="isAndroidWorkspace()"><summary>{{ isAndroidWorkspace() ? t('Set up sync on this phone') : t('Advanced setup and recovery') }}</summary>
     <form @submit.prevent="initialize">
+      <p v-if="isAndroidWorkspace()">{{ t('To connect to an existing tracker, paste its recovery export below. Otherwise, leave it empty to create a new sync workspace.') }}</p>
       <label>{{ t("Device name") }} <input v-model="label" maxlength="100" required /></label>
       <label>{{ t("Recovery export from an existing device (leave empty to create a workspace)") }}
         <input v-model="pairing" type="password" autocomplete="off" spellcheck="false" />
@@ -115,11 +121,15 @@ onMounted(() => perform(load))
       </article>
     </template>
     <p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p>
-    <details><summary>{{ t('Advanced Google compatibility check') }}</summary><PhoneCompatibility :account-email="accountEmail" /></details>
+    <details v-if="!isAndroidWorkspace()"><summary>{{ t('Advanced Google compatibility check') }}</summary><PhoneCompatibility :account-email="accountEmail" /></details>
   </section>
 </template>
 
 <style scoped>
 .actions { margin-block:20px; }
+.sync-progress { display:flex; align-items:center; gap:10px; }
+.sync-spinner { width:18px; height:18px; flex:none; border:2px solid var(--at-border); border-top-color:var(--at-primary); border-radius:50%; animation:sync-spin .8s linear infinite; }
+@keyframes sync-spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion:reduce) { .sync-spinner { animation:none; border-color:var(--at-primary); } }
 .sync-panel{margin-top:24px;padding-top:20px;border-top:1px solid var(--at-border)}p{line-height:1.5}label{display:block;margin:12px 0}input:not([type=checkbox]),textarea,select{display:block;width:100%;max-width:36em;padding:8px;background:var(--at-surface);color:var(--at-text);border:1px solid var(--at-border);border-radius:4px}textarea{overflow-wrap:anywhere}button{margin:4px 8px 4px 0}.conflict,.recovery{padding:16px;margin:16px 0;border:1px solid var(--at-border);border-radius:8px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 </style>

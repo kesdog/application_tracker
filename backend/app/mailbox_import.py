@@ -127,6 +127,9 @@ def _update_matched_application(session, settings, app, evidence: MailEvidence, 
         receipt.state = 'REVIEW'
         receipt.reason = 'Interview invitation detected. Review whether existing follow-ups should be kept, paused or archived.'
     source_added = _record_source(session, app, evidence, receipt, reference)
+    if not related_only and receipt.lifecycle_applied and evidence.scan.decision.get('status') == 'INTERVIEW':
+        from app.mail_interviews import record_schedule
+        record_schedule(session, app, evidence, reference, current_settings(session, settings)['timezone'])
     session.add(InvalidationEvent(topic='application.updated', application_id=app.id))
     return bool(changes) or source_added
 

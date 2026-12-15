@@ -8,6 +8,8 @@ import { googleLogin } from '../../googleAuth'
 import SyncSettings from '../sync/SyncSettings.vue'
 import ProviderButtons from '../auth/ProviderButtons.vue'
 import GoogleSetup from './GoogleSetup.vue'
+import AndroidGoogleSettings from '../../android/AndroidGoogleSettings.vue'
+import { isAndroidWorkspace } from '../../android/nativeApi'
 defineProps<{ googleOnly?: boolean; onboarding?: boolean }>()
 const id = useId()
 
@@ -83,11 +85,12 @@ function driveTest() { return perform(async () => {
   try { notice.value = (await testGoogleDrive(recoveryKey.value.trim())).message }
   finally { recoveryKey.value = '' }
 }) }
-onMounted(load)
+onMounted(() => { if (!isAndroidWorkspace()) void load() })
 </script>
 
 <template>
-  <section class="google-panel" :aria-labelledby="`${id}-google-title`">
+  <AndroidGoogleSettings v-if="isAndroidWorkspace()" :onboarding="onboarding" />
+  <section v-else class="google-panel" :aria-labelledby="`${id}-google-title`">
     <h3 :id="`${id}-google-title`">{{ googleOnly ? t("Google account · optional") : t("Connect your accounts") }}</h3>
     <p>{{ googleOnly ? t("Link Google, then choose whether to allow Gmail and Drive access.") : t("Choose Google for Gmail and Drive, or connect ChatGPT and Claude to your tracker.") }}</p>
     <ProviderButtons ref="providerButtons" :disabled="busy" :google-only="googleOnly" :google-user="connection?.email" :google-status="connection?.status" @google="connect" @google-logout="disconnect" @chatgpt="connectAgent('chatgpt')" @claude="connectAgent('claude')" />

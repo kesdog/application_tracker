@@ -64,6 +64,9 @@ def create_application(
     schedule_automatic_followup(session, application, settings or Settings(), actor_type=actor_type, actor_reference=actor_reference)
     from app.recipient_discovery import enqueue_new_application
     enqueue_new_application(session, application)
+    if actor_type != ActorType.SYSTEM:
+        from app.linked_mail import enqueue
+        enqueue(session, application)
     session.commit() if commit else session.flush()
     session.refresh(application)
     application.duplicate_warnings = duplicates
@@ -207,6 +210,9 @@ def update_application(
         if {"followup_delay_days", "date_applied"} & set(changes):
             from app.work import reschedule_pending_automatic_followups
             reschedule_pending_automatic_followups(session, application, settings or Settings())
+        if 'email_reference' in changes and actor_type != ActorType.SYSTEM:
+            from app.linked_mail import enqueue
+            enqueue(session, application, previous.get('email_reference'))
     try:
         session.commit() if commit else session.flush()
     except StaleDataError:

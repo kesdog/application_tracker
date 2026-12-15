@@ -31,9 +31,10 @@ checks before relying on valuable records.
 ## Full workspace investigation
 
 The separate `full-workspace` project is an experimental host for the existing
-desktop interface and backend. It is not yet a usable or verified tracker APK:
-Android lifecycle, file handling, backup, optional provider
-connections, and multi-device sync still require work and device testing. It
+desktop interface and backend. It now includes native Google Drive consent,
+Android Keystore-backed sync keys, and the existing compact encrypted sync
+engine. It is not yet a verified tracker APK: Android lifecycle, file handling,
+backup, Google consent, and live multi-device sync require device testing. It
 is designed to keep the workspace in app-private storage without Google or a PC
 to initialize. Do not use valuable data in this prototype.
 
@@ -75,7 +76,21 @@ with `-PandroidWheels=<directory>` pointing to the locally cross-compiled Androi
 wheels. Its output is `full-workspace/app/build/outputs/apk/debug/app-debug.apk`.
 It targets ARM64 devices running Android 8 or later. This is a debug build for
 testing only, not a release or a safe place for valuable data. It has not been
-tested on a phone, and Google sign-in and sync are not implemented in the host.
+tested with native Google consent and live Drive on a phone. It requires Google
+Play services and an Android OAuth client registered for its actual application
+ID and signing certificate. Sign-in here grants Drive app-data access, not Gmail.
+Once Google is connected, the experimental host checks for existing compact
+sync data and offers one-time setup. Existing encrypted workspaces still require
+their private recovery export. After enrollment the foreground worker syncs
+automatically, including retrying pending edits and checking for remote changes;
+Android may suspend or stop it when the application is not running. Live Google
+authorization, cross-client Drive visibility, and physical-device behavior
+remain acceptance checks.
+The compact sync protocol covers application summaries, tasks, interview
+schedules and follow-up state, not uploaded documents, notes, contacts or
+message content. A paired existing workspace requires its recovery export and
+the same Google account; enrollment refuses to overwrite an existing nonempty
+local workspace. Keep a separate backup before experimenting.
 
 This is the first local-only Android shell. It packages the same public phone
 assets as the Docker frontend build and needs no hosted site. It does not yet

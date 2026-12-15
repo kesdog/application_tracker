@@ -6,6 +6,8 @@ import AIConnections from '../../src/components/settings/AIConnections.vue'
 import * as api from '../../src/aiConnections'
 import { ApiRequestError } from '../../src/api'
 
+const platform = vi.hoisted(() => ({ android: false }))
+vi.mock('../../src/android/nativeApi', () => ({ isAndroidWorkspace: () => platform.android }))
 vi.mock('../../src/aiConnections', () => ({ getAIConnections: vi.fn(), startChatGPT: vi.fn(), connectClaude: vi.fn(), disconnectAI: vi.fn(), getAIModels: vi.fn(), testAI: vi.fn() }))
 enableAutoUnmount(afterEach)
 const global = { plugins: [[PrimeVue, { unstyled: true }] as [typeof PrimeVue, { unstyled: boolean }]] }
@@ -13,8 +15,19 @@ const fresh = (): api.AIConnections => ({ chatgpt: { available: true, connected:
 const button = (wrapper: VueWrapper, label: string) => wrapper.findAll('button').find(item => item.text() === label)!
 beforeEach(() => {
   vi.resetAllMocks()
+  platform.android = false
   window.location.hash = '#/settings?tab=connections'
   vi.mocked(api.getAIConnections).mockResolvedValue(fresh())
+})
+
+it('explains that ChatGPT linking is not yet available on Android', async () => {
+  platform.android = true
+  const unavailable = fresh(); unavailable.chatgpt.available = false
+  vi.mocked(api.getAIConnections).mockResolvedValue(unavailable)
+  const wrapper = mount(AIConnections, { global }); await flushPromises()
+  expect(wrapper.text()).toContain('ChatGPT sign-in is not available on Android yet')
+  expect(wrapper.findAll('button').some(item => item.text() === 'Continue with ChatGPT')).toBe(false)
+  expect(api.startChatGPT).not.toHaveBeenCalled()
 })
 
 it('loads connection state without generating usage or beginning authorization', async () => {

@@ -26,6 +26,7 @@ import ApplicationTimeline from './ApplicationTimeline.vue'
 import ApplicationDocuments from './ApplicationDocuments.vue'
 import PostingReview from './PostingReview.vue'
 import EmailReference from './EmailReference.vue'
+import LinkedEmailStatus from './components/applications/LinkedEmailStatus.vue'
 import { contactTypes, detectJobSource, jobSourceLabel, jobSources, remotePolicies, remotePolicyLabel } from './applicationOptions'
 
 const props = defineProps<{ id: string }>()
@@ -154,6 +155,12 @@ async function workChanged() {
   dashboard.value = await getDashboard().catch(() => null)
 }
 
+async function linkedEmailChanged() {
+  await load()
+  contentVersion.value++
+  timelineVersion.value++
+}
+
 function onInvalidation(event: Event) {
   if ((event as CustomEvent).detail.topic === 'recipient.updated') return
   const changedId = (event as CustomEvent<{ application_id: string | null }>).detail.application_id
@@ -256,6 +263,7 @@ onUnmounted(() => window.removeEventListener('tracker:invalidate', onInvalidatio
           </dl></details>
         </section>
         <details v-if="visibleDescription || hasText(application.requirements)" class="panel"><summary>{{ t("Role description & requirements") }}</summary><template v-if="visibleDescription"><h3>{{ t("Description") }}</h3><p class="text-block">{{ visibleDescription }}</p></template><template v-if="hasText(application.requirements)"><h3>{{ t("Requirements") }}</h3><p class="text-block">{{ application.requirements }}</p></template></details>
+        <LinkedEmailStatus :application-id="application.id" :reference="application.email_reference" @changed="linkedEmailChanged" />
         <details class="posting-tools"><summary>{{ t("Posting checks & search") }}</summary><PostingReview :application="application" embedded @changed="postingChanged" /></details>
       </template>
       <template v-for="view in (['followups', 'notes', 'tasks'] as const)" :key="view" #[view]><ApplicationWork :key="`${view}-${contentVersion}`" :application-id="application.id" :phone-number="application.phone_number" :view="view" :closed="application.status === 'CLOSED'" @changed="workChanged" /></template>

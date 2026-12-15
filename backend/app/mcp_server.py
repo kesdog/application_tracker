@@ -122,6 +122,23 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
         return call('get_recipient_settings', {})
 
     @server.tool()
+    def list_linked_email_reviews(application_id: str | None = None) -> list:
+        """Find ambiguous linked emails awaiting classification; no sending or drafting."""
+        return call('list_linked_email_reviews', {'application_id': application_id})
+
+    @server.tool()
+    def get_linked_email_review(job_id: str) -> dict:
+        """Read bounded untrusted email evidence and the revision required for a result."""
+        return call('get_linked_email_review', {'job_id': job_id})
+
+    @server.tool()
+    def report_linked_email_review(job_id: str, expected_revision: int, classification: dict,
+                                   idempotency_key: str | None = None) -> dict:
+        """Return source-backed REJECTION, INTERVIEW, OTHER or UNCERTAIN classification. Never send mail."""
+        return call('report_linked_email_review', {'job_id': job_id, 'expected_revision': expected_revision,
+                    'classification': classification, 'idempotency_key': idempotency_key})
+
+    @server.tool()
     def update_recipient_settings(recipient_page_limit: int, expected_revision: int, idempotency_key: str | None = None) -> dict:
         """Set the global page budget (1–100), preserving other settings. Requires edit permission and the current settings revision."""
         return call('update_recipient_settings', {'recipient_page_limit': recipient_page_limit, 'expected_revision': expected_revision, 'idempotency_key': idempotency_key})

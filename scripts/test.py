@@ -12,13 +12,13 @@ BACKEND = {'applications', 'activity', 'work', 'followups', 'interviews', 'dashb
 FRONTEND = {'applications', 'work', 'followups', 'api', 'auth', 'notifications', 'appearance', 'shell', 'sync'}
 VENDOR = {'toolbox': 'libs/portable-webtoolbox-embedded-v0.7.0/webtoolbox-embedded/tests'}
 SEGMENTS = BACKEND | FRONTEND | VENDOR.keys() | {'tooling'}
-MAILBOX_CONSUMERS = {'applications', 'sync', 'activity', 'migrations', 'followups', 'auth', 'system'}
+MAILBOX_CONSUMERS = {'applications', 'sync', 'activity', 'migrations', 'followups', 'auth', 'system', 'interviews'}
 
 # HTTP adapters have different consumers from similarly named domain services.
 BACKEND_ROUTE_CONSUMERS = {
     '__init__': BACKEND,
     'dependencies': BACKEND,
-    'applications': {'applications', 'posting', 'auth', 'sync', 'agent', 'system'},
+    'applications': {'applications', 'posting', 'auth', 'sync', 'agent', 'system', 'interviews'},
     'connections': {'auth', 'agent', 'sync', 'followups', 'system'},
     'recipients': {'followups', 'applications', 'agent', 'auth', 'system'},
     'followups': {'followups', 'auth', 'agent', 'notifications', 'sync'},
@@ -35,6 +35,10 @@ BACKEND_ROUTE_CONSUMERS = {
 BACKEND_MODULES = {
     'desktop_updates': {'system'},
     'update_protocol': {'system'},
+    'android_bridge': BACKEND,
+    'android_chatgpt': {'auth', 'system', 'followups', 'applications', 'interviews', 'agent'},
+    'android_google_sync': {'sync', 'auth', 'system'},
+    'android_runtime': BACKEND,
     'runtime': BACKEND,
     'http_policy': BACKEND,
     'http_errors': BACKEND,
@@ -44,12 +48,16 @@ BACKEND_MODULES = {
     'application_merge': {'applications', 'sync', 'followups', 'activity', 'documents'},
     'secret_store': {'auth', 'agent', 'sync'},
     'application_import': {'applications', 'documents', 'migrations', 'auth'},
-    'mail_reviews': {'applications', 'followups', 'auth'},
+    'mail_reviews': MAILBOX_CONSUMERS | {'agent'},
     'mail_filters': MAILBOX_CONSUMERS | {'posting', 'agent'},
     'workspace_routes': {'applications', 'documents', 'auth', 'sync', 'migrations'},
     'application_sync': MAILBOX_CONSUMERS,
     'mailbox_scan': MAILBOX_CONSUMERS,
     'mailbox_import': MAILBOX_CONSUMERS,
+    'linked_mail': MAILBOX_CONSUMERS | {'agent'},
+    'mail_interviews': MAILBOX_CONSUMERS | {'agent'},
+    'agent_ops': {'agent', 'posting', 'followups', 'auth', 'applications', 'interviews'},
+    'mcp_server': {'agent', 'posting', 'followups', 'auth', 'applications', 'interviews'},
     'mailbox_evidence': MAILBOX_CONSUMERS,
     'mailbox_matching': MAILBOX_CONSUMERS,
     'mailbox_sent': MAILBOX_CONSUMERS,
@@ -83,7 +91,8 @@ BACKEND_MODULES = {
     'google_login': {'agent', 'followups', 'auth', 'migrations', 'system'},
     'google_workspace_auth': {'auth'},
     'google_identity': {'agent', 'auth', 'followups', 'sync', 'system', 'applications', 'migrations'},
-    'ai_connections': {'auth', 'followups'},
+    'ai_connections': {'auth', 'followups', 'applications', 'interviews', 'agent'},
+    'ai_providers': {'auth', 'followups', 'applications', 'interviews', 'agent'},
     'google_client_setup': {'agent', 'followups', 'auth', 'migrations', 'system', 'sync', 'applications'},
     'oauth_sessions': {'agent', 'followups', 'auth', 'migrations', 'system'},
     'google_connection': {'agent', 'followups', 'auth', 'migrations', 'system', 'sync', 'applications'},
@@ -184,7 +193,7 @@ def select(paths, graph=None):
             if path.startswith('backend/app/routes/'):
                 backend.update(BACKEND_ROUTE_CONSUMERS.get(stem, BACKEND))
             elif path.startswith('backend/app/mail_scanners/'):
-                backend.update({'applications', 'posting', 'agent', 'sync', 'activity', 'migrations', 'auth', 'system', 'followups'})
+                backend.update(MAILBOX_CONSUMERS | {'posting', 'agent'})
             elif stem in BACKEND_MODULES:
                 backend.update(BACKEND_MODULES[stem])
             elif stem.startswith('agent_') or stem == 'mcp_server':

@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+def repo = rootProject.file('../..')
+def packageConfig = new groovy.json.JsonSlurper().parse(new File(repo, 'packaging/application.json'))
+def sourceOutput = layout.buildDirectory.dir('generated/trackerPython')
+def assetOutput = layout.buildDirectory.dir('generated/trackerAssets')
+
+android {
+    namespace 'com.applicationtracker.workspace'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.applicationtracker.workspace'
+        minSdk 26
+        targetSdk 35
+        versionCode packageConfig.android_version_code
+        versionName packageConfig.version
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets.main.assets.srcDir assetOutput
+}
+
+chaquopy {
+    sourceSets { main { srcDir sourceOutput } }
+    defaultConfig {
+        version = '3.12'
+        def python = System.getenv('TRACKER_ANDROID_BUILD_PYTHON')
+        if (python) buildPython(python)
+        pip {
+            def wheels = providers.gradleProperty('androidWheels').getOrElse('')
+            if (wheels) { options '--find-links'; options wheels }
+            def requirements = providers.gradleProperty('androidRequirements').getOrElse(rootProject.file('requirements-android.txt').absolutePath)
+            install '-r', requirements
+        }
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.google.android.gms:play-services-auth:22.0.0'
+}
+
+tasks.register('prepareTrackerPython', Sync) {
+    from(new File(repo, 'backend')) { include 'app/**'; exclude '**/__pycache__/**', '**/*.pyc' }
+    from(new File(repo, 'libs/portable-webtoolbox-embedded-v0.7.0/webtoolbox-embedded/src')) { include 'webtoolbox/**'; exclude '**/__pycache__/**', '**/*.pyc' }
+    into sourceOutput
+}
+tasks.register('prepareTrackerAssets', Sync) {
+    doFirst { if (!new File(repo, 'frontend/dist/index.html').isFile()) throw new GradleException('Build frontend first') }
+    from(new File(repo, 'frontend/dist')) { exclude '**/*.map' }
+    from(new File(repo, 'alembic.ini')) { into 'runtime' }
+    from(new File(repo, 'backend/migrations')) { into 'runtime/backend/migrations'; exclude '**/__pycache__/**', '**/*.pyc' }
+    into assetOutput
+}
+tasks.named('preBuild').configure { dependsOn 'prepareTrackerPython', 'prepareTrackerAssets' }
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('PythonSources') }.configureEach { dependsOn 'prepareTrackerPython' }
