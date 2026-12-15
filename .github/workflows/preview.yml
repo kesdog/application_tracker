@@ -1,0 +1,72 @@
+name: Preview release
+on:
+  push:
+    tags: ['preview-v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: preview-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.13.17'
+      - name: Require an annotated preview tag on main
+        env:
+          TAG: ${{ github.ref_name }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: python scripts/preview_release.py --tag "$TAG" --expected-commit "$EXPECTED_COMMIT"
+  checks:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+  publish:
+    needs: [validate, checks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.13.17'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-windows-2022-${{ github.sha }}
+          path: .run/candidates/windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-ubuntu-24.04-${{ github.sha }}
+          path: .run/candidates/linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-android-phone-${{ github.sha }}
+          path: .run/candidates/android
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-phone-${{ github.sha }}
+          path: .run/candidates/phone-web
+      - name: Verify tested preview assets and create checksums
+        env:
+          TAG: ${{ github.ref_name }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: python scripts/preview_release.py --tag "$TAG" --expected-commit "$EXPECTED_COMMIT" --candidates .run/candidates --output .run/preview-assets --notes .run/preview-notes.md
+      - name: Publish downloadable preview only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" .run/preview-assets/* --verify-tag --prerelease --latest=false --title "Application Tracker $TAG (unsigned preview)" --notes-file .run/preview-notes.md

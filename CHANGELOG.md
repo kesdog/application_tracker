@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add a separate signing-free preview release workflow using annotated `preview-v*` tags and the full Windows/Linux/Android/browser test gate.
+- Publish tested preview installers and APKs as GitHub prereleases with source-bound manifests and checksums, while keeping production signing and stable update feeds restricted to the protected release workflow.
+
 ## 0.16.0 — Android workspace previews and linked-mail updates
 
 - Add the experimental ARM64 Android workspace host with an in-process Python API, device-local credentials, native Google Drive consent and browser-based ChatGPT sign-in.

@@ -1,5 +1,13 @@
 # Development checks
 
+Preview publication (`preview.yml`, `preview-v*` tags) runs the complete reusable
+offline/native/browser/emulator gate without production signing credentials.
+Production publication (`release.yml`, `v*` tags) adds the protected signing,
+signature verification, registry and signed-update-feed checks. Preview tags
+cannot enter that production path. `tests/test_preview_release.py` owns preview
+source/target isolation, artifact completeness, hash validation and publication
+allowlists. Native iOS packaging is deferred; no iOS signing job is run today.
+
 Use the project virtual environment from the repository root:
 
 ```powershell

@@ -1,5 +1,44 @@
 # Cross-platform releases
 
+## Preview releases without production signing credentials
+
+Use an annotated `preview-v<application-version>-<number>` tag, for example
+`preview-v0.16.0-1`, on a commit already pushed to `main`. The application version
+stays in the normal six version fields; the final number distinguishes preview
+publications. Existing tags are immutable. If Android application changes require
+a new installable version, increment `android_version_code` as usual.
+
+```powershell
+git tag -a preview-v0.16.0-1 -m "Application Tracker 0.16.0 preview 1"
+git push origin preview-v0.16.0-1
+```
+
+`.github/workflows/preview.yml` validates the annotated tag, exact checkout and
+main ancestry, then runs the full reusable CI suite. It has no production signing
+secrets or signing environments. Windows/Linux unit, migration, frozen app,
+installer and container checks, phone browser/offline tests, and Android lint,
+JVM, APK verification and emulator tests must all pass before publication.
+
+The final job collects only the tested unsigned Windows installers/ZIP, Linux
+packages, preview Android APK, phone web ZIP and their matching build receipts.
+It verifies source/version/target and the APK hash, then publishes a GitHub
+**prerelease**, explicitly excluded from latest. `preview-manifest.json` and
+`SHA256SUMS` record the exact assets and source commit. Logs, CI images, private
+configuration and production update feeds are excluded from those downloads.
+
+Windows previews are unsigned. Android still needs an installable debug signature
+and uses `com.applicationtracker.phone.preview`, separate from production.
+Debug certificates may differ across CI runs; back up preview data before
+replacing a test installation. No production signing certificate, update-feed key,
+registry promotion or iOS signing is required. Native macOS/iOS packaging remains
+deferred. Publishing previews does not change `v*` production signing policy.
+
+For a manual rerun, select the existing preview tag in **Preview release → Run
+workflow**. A production tag or branch is rejected. Publication refuses to reuse
+an existing GitHub Release; use a new preview number for a new publication.
+
+## Shared test gate
+
 The required `release-gate` check calls `ci.yml` on every PR and main push. It
 runs the hashed Python/frozen pnpm environment, full offline suite, installed
 distribution smoke and native PyInstaller smoke on Windows 2022 and Ubuntu 24.04.
@@ -66,7 +105,7 @@ exercise the process without requiring a graphical session.
    `ghcr.io/kesdog/application_tracker:X.Y.Z`; the workflow refuses an existing
    version. `ApplicationTracker-oci.json` records its immutable digest. No `latest`
    tag is updated. Publishing an image does not deploy a workspace.
-6. The workflow verifies platform completeness and matching build receipts,
+6. The production workflow verifies platform completeness and matching build receipts,
    generates `release-manifest.json`, `SHA256SUMS` and signed per-client update feeds, attests the assets, and
    creates a **draft** GitHub Release. Prerelease tags get the prerelease flag.
    Review notes, signatures and acceptance evidence, then publish manually.

@@ -11,12 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r'\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?')
 
 
-def validate_tag(root, tag, expected_commit):
-    """Keep the annotated-tag policy and prove the exact tested source is on main."""
+def validate_source_tag(root, tag, expected_commit):
+    """Require an annotated tag for this exact checkout on main, in either channel."""
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
-    if not tag.startswith('v') or not VERSION.fullmatch(tag[1:]):
-        raise ValueError('Release ref must be a version tag')
     ref = 'refs/tags/' + tag
     if git('cat-file', '-t', ref) != 'tag':
         raise ValueError('Release requires an annotated tag; checkout must preserve the tag object')
@@ -25,6 +23,17 @@ def validate_tag(root, tag, expected_commit):
         raise ValueError('Release tag does not match the checked-out workflow commit')
     if subprocess.run(['git', 'merge-base', '--is-ancestor', commit, 'refs/remotes/origin/main'], cwd=root).returncode:
         raise ValueError('Release tag commit is not in main history')
+
+
+def validate_tag(root, tag, expected_commit):
+    """Production tags keep the signing and increasing Android version-code policy."""
+    if not tag.startswith('v') or not VERSION.fullmatch(tag[1:]):
+        raise ValueError('Release ref must be a version tag')
+    validate_source_tag(root, tag, expected_commit)
+
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+
     package = root / 'packaging/application.json'
     if package.is_file():
         code = json.loads(package.read_text()).get('android_version_code', 0)
