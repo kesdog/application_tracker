@@ -19,8 +19,9 @@ from app.sync.crypto import canonical, encode_key
 
 MAX_PRIVATE_BYTES = 32 * 1024 * 1024
 MAX_ENVELOPE_BYTES = 48 * 1024 * 1024
-KINDS = {'application', 'task', 'interview', 'followup', 'note', 'document', 'library_document', 'message_version', 'recipient_candidate', 'general_resume'}
+KINDS = {'application', 'task', 'interview', 'followup', 'note', 'document', 'library_document', 'message_version', 'recipient_candidate', 'general_resume', 'bundle'}
 PUBLIC = {
+    'bundle': {},
     'application': {'status': {'SUBMITTED', 'INTERVIEW', 'CLOSED'}, 'deleted': {True, False}},
     'task': {'status': {'PENDING', 'COMPLETED', 'CANCELLED'}, 'deleted': {True, False}},
     'interview': {'type': {'PHONE', 'HR', 'TECHNICAL', 'ONSITE', 'FINAL', 'OTHER'}, 'deleted': {True, False}},

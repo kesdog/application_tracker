@@ -122,7 +122,13 @@ public final class MainActivity extends Activity {
                         && "/api/accounts/authorize".equals(url.getPath());
                 if (request.isForMainFrame() && (request.hasGesture() || chatgptAuthorization) && "https".equals(url.getScheme())
                         && url.getHost() != null && url.getUserInfo() == null) {
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)); }
+                    try {
+                        Intent browser = new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE);
+                        // Resolve the user's browser, rather than a provider app
+                        // that claims its HTTPS sign-in links.
+                        browser.setSelector(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER));
+                        startActivity(browser);
+                    }
                     catch (ActivityNotFoundException ignored) { /* Leave the workspace open. */ }
                 }
                 return true;

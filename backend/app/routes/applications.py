@@ -23,6 +23,13 @@ def create_router(application: FastAPI, settings: Settings) -> APIRouter:
     def application_sync_status(service=Depends(application_sync_service)):
         return JSONResponse(service.status(), headers={'Cache-Control': 'no-store'})
 
+    @routes.get('/api/applications/contact-suggestions')
+    def contact_suggestions(request: Request, session: Session = Depends(get_session)):
+        if request.headers.get('authorization') or application.state.human_access.connection_owner(request) is None:
+            raise HTTPException(403, 'Use the human workspace to review contact suggestions')
+        from app.contact_autofill import contact_suggestions as suggestions
+        return JSONResponse(suggestions(session), headers={'Cache-Control': 'no-store'})
+
     @routes.post('/api/applications/sync')
     def start_application_sync(data: ApplicationSyncInput = Body(default=ApplicationSyncInput()), service=Depends(application_sync_service)):
         return JSONResponse(service.start(data.lookback_months, include_publicity=data.include_publicity),

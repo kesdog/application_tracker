@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, useId } from 'vue'
+import { onMounted, onUnmounted, ref, useId } from 'vue'
 import Button from 'primevue/button'
 import { t, errorText } from '../../i18n'
 import { getGeneralResume, uploadGeneralResume, deleteGeneralResume, type GeneralResume } from '../../api'
@@ -43,7 +43,11 @@ function closeEditor() {
   editing.value = false
   file.value = null
 }
-onMounted(load)
+function changed(event: Event) {
+  if (!busy.value && !editing.value && (event as CustomEvent).detail?.topic === 'documents.updated') void load()
+}
+onMounted(() => { void load(); window.addEventListener('tracker:invalidate', changed) })
+onUnmounted(() => window.removeEventListener('tracker:invalidate', changed))
 </script>
 
 <template>

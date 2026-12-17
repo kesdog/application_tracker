@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in encrypted sync for the General CV, application CV files, saved contacts/recipients and discovered recipient candidates, with review for concurrent changes and device-local approval.
+- Make imported contacts available as selectable form autofill suggestions and imported CVs available to the existing follow-up evidence/tailoring workflow.
+- Start desktop Google/ChatGPT authorization in the system default browser with browser-bound callbacks, and route Android web sign-in links to the default browser. Android Drive consent continues to use Google's native authorization screen.
+- Allow explicitly seeding an authenticated empty account workspace from an existing desktop, preserving its local records and the phone pairing; reject seeding when cloud records already exist.
 - Add redacted Android sync diagnostics and original Google error codes, plus rotation-safe WebViews and system-bar/keyboard insets, with refreshed preview APKs at Android version code 4.
 - Add native Android Google startup, offline access and account-based sync recovery, with updated preview APKs at Android version code 3.
 - Add a separate signing-free preview release workflow using annotated `preview-v*` tags and the full Windows/Linux/Android/browser test gate.

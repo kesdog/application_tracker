@@ -75,6 +75,8 @@ def create_lifespan(
             application.state.google_workspace_login = GoogleWorkspaceLogin(settings, application.state.human_sessions,
                 application.state.human_login.limiter, google.verifier)
             application.state.sync = SyncEngine(engine, sync_transport or DriveTransport(google), sync_store or google.store)
+            from app.sync.personal import PersonalSync
+            application.state.sync.personal = PersonalSync(application.state.sync, settings.app_data_dir)
             application.state.sync_probe = LiveSyncProbe(DriveTransport(google), lambda: settings.google_client_id)
             if sync_background:
                 sync_worker = SyncWorker(application.state.sync, ready=sync_ready, idle_poll=sync_idle_poll)

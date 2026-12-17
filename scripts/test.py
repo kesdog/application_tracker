@@ -33,6 +33,15 @@ BACKEND_ROUTE_CONSUMERS = {
 # Shared persistence, application services/schemas, startup and configuration
 # affect all backend features. Smaller modules list their consumers explicitly.
 BACKEND_MODULES = {
+    'resume_storage': {'documents', 'sync', 'auth', 'system'},
+    'contact_autofill': {'applications', 'sync', 'auth'},
+    'personal': {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'},
+    'personal_domain': {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'},
+    'personal_projection': {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'},
+    'personal_journal': {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'},
+    'personal_models': {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'},
+    'personal_batches': {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'},
+    'browser_signin': {'auth', 'system', 'agent'},
     'desktop_updates': {'system'},
     'update_protocol': {'system'},
     'android_bridge': BACKEND,

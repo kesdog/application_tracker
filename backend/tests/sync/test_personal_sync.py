@@ -1,0 +1,240 @@
+"""Encrypted CV/contact delivery, local-first edits, retries and review."""
+import base64
+import json
+from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.documents import general_resume, tailoring_evidence
+from app.models import Application, ApplicationDocument, DocumentType, FollowUp, FollowUpStatus, RecipientCandidate
+from app.sync.personal import PersonalSync
+from app.sync.models import SyncWorkspace
+from app.sync.selective_crypto import open_extended
+from sync_support import ObjectStore, create_application, update
+
+
+def pair(replicas):
+    create, _ = replicas
+    left, right = create('desktop'), create('phone')
+    export = left.initialize('Desktop')['recovery_export']
+    assert left.run(manual=True)['error'] is None
+    right.initialize('Phone', export)
+    private = ObjectStore()
+    for replica in (left, right):
+        root = Path(replica.engine.url.database).parent
+        replica.personal = PersonalSync(replica, root, transport=private)
+    return left, right, private
+
+
+def resume(replica, content, filename='Private CV.txt'):
+    folder = Path(replica.engine.url.database).parent / 'documents'
+    folder.mkdir(exist_ok=True)
+    (folder / '_general_resume.json').write_text(json.dumps({
+        'filename': filename, 'data': base64.b64encode(content.encode()).decode()}), encoding='utf-8')
+
+
+def enable(*replicas):
+    for replica in replicas:
+        replica.personal.configure(True)
+
+
+def run(*replicas):
+    for replica in replicas:
+        result = replica.run(manual=True, wait=True)
+        assert result['error'] is None, result
+
+
+def test_personal_data_is_opt_in_and_encrypted_before_drive_upload(replicas):
+    left, right, private = pair(replicas)
+    entity_id = create_application(left, contact_email='private@example.invalid', contact_name='Private Person',
+        description='Do not synchronize these role notes')
+    resume(left, 'Private CV contents')
+    run(left, right)
+    assert not private.files and not right.personal.status()['enabled']
+    enable(left, right)
+    run(left, right)
+    wire = b''.join(value for _, value in private.files.values())
+    for secret in (b'private@example.invalid', b'Private Person', b'Private CV', b'Do not synchronize'):
+        assert secret not in wire
+    with Session(right.engine) as session:
+        item = session.get(Application, entity_id)
+        assert item.contact_email == 'private@example.invalid'
+        assert item.description != 'Do not synchronize these role notes'
+    assert general_resume(right.personal.data_dir)['text'] == 'Private CV contents'
+    assert right.personal.status()['pending_uploads'] == 0
+
+
+def test_application_cvs_and_discovered_contacts_arrive_without_transferring_approval(replicas):
+    left, right, _ = pair(replicas)
+    entity_id = create_application(left)
+    folder = left.personal.data_dir / 'documents' / entity_id
+    folder.mkdir(parents=True)
+    cv = folder / 'My private CV.txt'
+    cv.write_text('Application-specific CV evidence', encoding='utf-8')
+    with Session(left.engine) as session:
+        document = ApplicationDocument(application_id=entity_id, type=DocumentType.CV, filename=cv.name, storage_path=str(cv))
+        candidate = RecipientCandidate(application_id=entity_id, context={'company': 'Company'},
+            value={'name': 'Published Contact', 'email': 'contact@example.invalid', 'source_url': 'https://company.example/team',
+                   'requires_review': False, 'contact_priority': {'outreach_eligible': True}, 'investigation_id': 'device-local-proof'})
+        session.add_all([document, candidate]); session.commit()
+        document_id, candidate_id = document.id, candidate.id
+    enable(left, right)
+    run(left, right)
+    with Session(right.engine) as session:
+        imported = session.get(ApplicationDocument, document_id)
+        assert imported.storage_path != str(cv)
+        assert Path(imported.storage_path).is_relative_to(right.personal.data_dir / 'documents')
+        assert Path(imported.storage_path).read_bytes() == cv.read_bytes()
+        assert tailoring_evidence(session, entity_id, right.personal.data_dir)[0]['text'] == 'Application-specific CV evidence'
+        contact = session.get(RecipientCandidate, candidate_id)
+        assert contact.value['email'] == 'contact@example.invalid'
+        assert contact.value['source_url'] == 'https://company.example/team'
+        assert contact.value['requires_review'] and contact.value['stale']
+        assert contact.value['contact_priority']['outreach_eligible'] is False
+        assert 'investigation_id' not in contact.value
+        from app.contact_autofill import contact_suggestions
+        suggestions = contact_suggestions(session)
+        assert suggestions[0]['contact_email'] == 'contact@example.invalid'
+        assert suggestions[0]['source_url'] == 'https://company.example/team'
+        assert suggestions[0]['requires_review'] is True
+    run(right, left)
+    with Session(left.engine) as session:
+        assert session.get(RecipientCandidate, candidate_id).value['requires_review'] is False
+
+
+def test_disjoint_contact_edits_merge_and_competing_cv_edits_require_review(replicas):
+    left, right, _ = pair(replicas)
+    entity_id = create_application(left, contact_email='first@example.invalid', phone_number='+33123456789')
+    resume(left, 'Original CV')
+    enable(left, right); run(left, right)
+    update(left, entity_id, contact_email='updated@example.invalid')
+    update(right, entity_id, phone_number='+33987654321')
+    run(left, right, left)
+    for replica in (left, right):
+        with Session(replica.engine) as session:
+            row = session.get(Application, entity_id)
+            assert (row.contact_email, row.phone_number) == ('updated@example.invalid', '+33987654321')
+    resume(left, 'Desktop CV revision')
+    resume(right, 'Phone CV revision')
+    run(left, right, left)
+    assert general_resume(left.personal.data_dir)['text'] == 'Desktop CV revision'
+    assert general_resume(right.personal.data_dir)['text'] == 'Phone CV revision'
+    conflict = right.personal.conflicts()[0]
+    assert right.personal.status()['conflicts'] == 1
+    with pytest.raises(ValueError, match='changed'):
+        right.personal.resolve(conflict['key'], [str(uuid4())], 'local')
+    right.personal.resolve(conflict['key'], conflict['heads'], 'local')
+    run(right, left)
+    assert general_resume(left.personal.data_dir)['text'] == 'Phone CV revision'
+    assert left.personal.status()['conflicts'] == 0
+
+
+def test_uncertain_upload_reconciles_its_durable_ciphertext_without_duplicate_edits(replicas):
+    left, right, private = pair(replicas)
+    resume(left, 'Saved CV')
+    enable(left, right)
+    private.lose_upload_response = True
+    assert left.run(manual=True)['error']
+    assert left.personal.status()['pending_uploads'] == 1
+    before = dict(private.files)
+    run(left, right)
+    assert private.files == before
+    assert general_resume(right.personal.data_dir)['text'] == 'Saved CV'
+    assert left.personal.status()['pending_uploads'] == 0
+
+
+def test_tampering_preserves_the_receiving_devices_local_data(replicas):
+    left, right, private = pair(replicas)
+    resume(left, 'Desktop private data')
+    enable(left, right); run(left)
+    file_id = next(iter(private.files))
+    name, raw = private.files[file_id]
+    value = json.loads(raw); value['header']['entity_id'] = str(uuid4())
+    private.files[file_id] = (name, json.dumps(value).encode())
+    assert right.run(manual=True)['error']
+    assert general_resume(right.personal.data_dir) is None
+    assert right.personal.status()['error']
+
+
+def test_disabling_personal_sync_leaves_pending_edits_local(replicas):
+    left, right, private = pair(replicas)
+    resume(left, 'First CV'); enable(left, right); run(left, right)
+    before = dict(private.files)
+    left.personal.configure(False)
+    resume(left, 'New local CV')
+    run(left)
+    assert private.files == before
+    assert general_resume(right.personal.data_dir)['text'] == 'First CV'
+
+
+def test_saved_followup_recipients_sync_for_autofill_without_message_or_approval(replicas):
+    left, right, private = pair(replicas)
+    entity_id = create_application(left)
+    with Session(left.engine) as session:
+        followup = FollowUp(application_id=entity_id, sequence_number=1, due_at=datetime(2026, 12, 20),
+            status=FollowUpStatus.READY, recipient_email='saved@example.invalid', recipient_name='Saved Contact',
+            recipient_source_url='https://company.example/hiring', subject='Private subject', body='Private message body', approved_revision=1)
+        session.add(followup); session.commit(); followup_id = followup.id
+    enable(left, right); run(left, right)
+    with Session(right.engine) as session:
+        row = session.get(FollowUp, followup_id)
+        assert row.recipient_email == 'saved@example.invalid' and row.recipient_name == 'Saved Contact'
+        assert row.body != 'Private message body' and row.approved_revision is None
+        from app.contact_autofill import contact_suggestions
+        assert contact_suggestions(session)[0]['contact_email'] == 'saved@example.invalid'
+    wire = b''.join(value for _, value in private.files.values())
+    assert b'Private message' not in wire and b'saved@example.invalid' not in wire
+    with Session(left.engine) as session:
+        workspace = session.get(SyncWorkspace, 1)
+        key = left._key(workspace)
+        contents = [open_extended(value, key, workspace.workspace_id)[1] for _, value in private.files.values()]
+    assert 'Private subject' not in json.dumps(contents) and 'Private message body' not in json.dumps(contents)
+
+
+def test_clear_contacts_and_cv_removal_propagate_with_a_local_cv_recovery_copy(replicas):
+    left, right, _ = pair(replicas)
+    entity_id = create_application(left, contact_email='private@example.invalid')
+    resume(left, 'Keep a recovery copy'); enable(left, right); run(left, right)
+    update(left, entity_id, contact_email=None, contact_name=None, phone_number=None)
+    (left.personal.data_dir / 'documents' / '_general_resume.json').unlink()
+    run(left, right)
+    with Session(right.engine) as session:
+        assert session.get(Application, entity_id).contact_email is None
+    assert general_resume(right.personal.data_dir) is None
+    assert list((right.personal.data_dir / 'documents' / '_resume_history').glob('*.json'))
+
+
+def test_many_contacts_share_a_few_encrypted_network_bundles(replicas):
+    left, right, private = pair(replicas)
+    entity_id = create_application(left)
+    with Session(left.engine) as session:
+        session.add_all(RecipientCandidate(application_id=entity_id, context={},
+            value={'name': 'Published Contact', 'email': f'person{index}@example.invalid'}) for index in range(120))
+        session.commit()
+    enable(left, right); run(left, right)
+    assert len(private.files) < 10
+    with Session(right.engine) as session:
+        assert len(list(session.scalars(select(RecipientCandidate)))) == 120
+
+
+def test_authenticated_but_invalid_bundle_never_partially_applies_a_cv(replicas):
+    from app.sync.selective_crypto import seal_extended
+
+    left, right, private = pair(replicas)
+    resume(left, 'Valid private CV'); enable(left, right); run(left)
+    file_id = next(iter(private.files))
+    name, raw = private.files[file_id]
+    with Session(left.engine) as session:
+        workspace = session.get(SyncWorkspace, 1)
+        key = left._key(workspace)
+        header, data = open_extended(raw, key, workspace.workspace_id)
+        data['events'].append({'event_id': str(uuid4()), 'entity_id': str(uuid4()), 'kind': 'application',
+            'parents': [], 'changes': {'contact_name': 'Contact', 'body': 'Must never enter this channel'}})
+        private.files[file_id] = (name, seal_extended(workspace.workspace_id, header['object_id'], header['entity_id'],
+            'bundle', {}, data, key))
+    assert right.run(manual=True)['error']
+    assert general_resume(right.personal.data_dir) is None

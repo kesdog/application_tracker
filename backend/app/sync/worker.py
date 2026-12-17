@@ -28,7 +28,9 @@ class SyncWorker:
         now = self.clock()
         if pending != self.last_pending:
             self.last_pending, self.changed_at = pending, now
-        return (pending > 0 and now - self.changed_at >= 3) or now - self.last_poll >= (min(120, self.idle_poll) if pending else self.idle_poll)
+        personal = getattr(self.sync, 'personal', None)
+        interval = min(30, self.idle_poll) if personal and personal.status()['enabled'] else self.idle_poll
+        return (pending > 0 and now - self.changed_at >= 3) or now - self.last_poll >= (min(120, interval) if pending else interval)
 
     async def run(self):
         while not self.stop.is_set():

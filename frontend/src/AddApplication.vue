@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t, messageText, errorText } from './i18n'
 
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import Stepper from 'primevue/stepper'
 import StepList from 'primevue/steplist'
 import Step from 'primevue/step'
@@ -33,6 +33,10 @@ const errors = reactive<Record<string, string>>({})
 const saved = ref<Application | null>(null)
 const duplicateWarnings = ref<DuplicateMatch[]>([])
 const selectedContact = ref<string | null>(null)
+const selectedContactSource = computed(() => {
+  const record = savedContacts.value.find(item => item.value === selectedContact.value)?.record
+  return record && 'source_url' in record ? record.source_url : null
+})
 const wizardElement = ref<HTMLElement | null>(null)
 const review = ref<MailReviewPreview>()
 const reviewError = ref('')
@@ -54,7 +58,12 @@ watch(() => [options.contact, options.extraContact], () => {
   if (!showEmail.value) { contactVersions.contact_email++; delete errors.contact_email }
   if (!showPhone.value) { contactVersions.phone_number++; delete errors.phone_number }
 })
-onMounted(() => { void loadAddressBook(); if (props.mailReviewId) void loadReview(props.mailReviewId) })
+function refreshContacts() { if (!addressBookLoading.value) void loadAddressBook() }
+onMounted(() => {
+  void loadAddressBook(); if (props.mailReviewId) void loadReview(props.mailReviewId)
+  window.addEventListener('tracker:invalidate', refreshContacts)
+})
+onUnmounted(() => window.removeEventListener('tracker:invalidate', refreshContacts))
 
 async function loadReview(id: string) {
   try {
@@ -230,6 +239,7 @@ async function submit() {
             <label class="toggle"><Checkbox v-model="options.contact" binary input-id="has-contact" :disabled="saving || checking" /><span>{{ t("I have a contact for this application") }}</span></label>
             <div v-if="options.contact" class="optional-content contact-card">
               <div v-if="savedContacts.length"><label for="saved-contact">{{ t("Reuse a contact from your address book") }}</label><Select v-model="selectedContact" input-id="saved-contact" :options="savedContacts" option-label="label" option-value="value" filter show-clear :placeholder="t('Choose a saved contact…')" class="at-form-control" :disabled="saving || checking" @update:model-value="useContact" /><small>{{ t("Contact details are reused only when you select them.") }}</small></div>
+              <p v-if="selectedContactSource" role="status">{{ t('Review this discovered contact before saving.') }} <a :href="selectedContactSource" target="_blank" rel="noopener noreferrer">{{ t('View source') }}</a></p>
               <SuggestionField v-model="form.contact_name" :label="t('Contact name')" :suggestions="suggestions.contact_name" :disabled="saving || checking" />
               <div><label id="contact-method-label">{{ t("Preferred contact method") }}</label><SelectButton v-model="form.contact_type" :options="contactTypes" option-label="label" option-value="value" :allow-empty="false" aria-labelledby="contact-method-label" :disabled="saving || checking" /></div>
               <div class="form-grid"><SuggestionField v-if="showEmail" v-model="form.contact_email" :label="t('Contact email')" :suggestions="suggestions.contact_email" :maxlength="320" type="email" :placeholder="t('name@company.com')" :required="form.contact_type === 'EMAIL'" :error="errors.contact_email" :disabled="saving || checking" @blur="checkContact('contact_email')" /><SuggestionField v-if="showPhone" v-model="form.phone_number" :label="t('Phone number')" :suggestions="suggestions.phone_number" :maxlength="30" type="tel" placeholder="+33 6 12 34 56 78" :required="form.contact_type === 'PHONE'" :error="errors.phone_number" :disabled="saving || checking" :hint="t('French national numbers or an international +country code. Saved in international format.')" @blur="checkContact('phone_number')" /></div>

@@ -75,7 +75,9 @@ def create_router(application: FastAPI, settings: Settings) -> APIRouter:
     @routes.delete('/api/settings/general-resume')
     def remove_general_resume(request: Request):
         human_document_access(request)
-        (settings.app_data_dir / 'documents' / '_general_resume.json').unlink(missing_ok=True)
+        from app.resume_storage import resume_lock
+        with resume_lock(settings.app_data_dir):
+            (settings.app_data_dir / 'documents' / '_general_resume.json').unlink(missing_ok=True)
         return {'removed': True}
 
 

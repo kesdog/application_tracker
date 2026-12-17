@@ -5,6 +5,8 @@ import PrimeVue from 'primevue/config'
 import AIConnections from '../../src/components/settings/AIConnections.vue'
 import * as api from '../../src/aiConnections'
 import { ApiRequestError } from '../../src/api'
+import { openDefaultBrowserSignIn } from '../../src/browserSignIn'
+vi.mock('../../src/browserSignIn', () => ({ openDefaultBrowserSignIn: vi.fn() }))
 
 const platform = vi.hoisted(() => ({ android: false }))
 vi.mock('../../src/android/nativeApi', () => ({ isAndroidWorkspace: () => platform.android }))
@@ -15,9 +17,19 @@ const fresh = (): api.AIConnections => ({ chatgpt: { available: true, connected:
 const button = (wrapper: VueWrapper, label: string) => wrapper.findAll('button').find(item => item.text() === label)!
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(openDefaultBrowserSignIn).mockResolvedValue(false)
   platform.android = false
   window.location.hash = '#/settings?tab=connections'
   vi.mocked(api.getAIConnections).mockResolvedValue(fresh())
+})
+
+it('keeps the app open while desktop ChatGPT sign-in runs in the default browser', async () => {
+  vi.mocked(openDefaultBrowserSignIn).mockResolvedValue(true)
+  const wrapper = mount(AIConnections, { global }); await flushPromises()
+  await button(wrapper, 'Continue with ChatGPT').trigger('click'); await flushPromises()
+  expect(openDefaultBrowserSignIn).toHaveBeenCalledWith('chatgpt', { account: null })
+  expect(api.startChatGPT).not.toHaveBeenCalled()
+  expect(wrapper.text()).toContain('Finish sign-in in your browser')
 })
 
 it('explains that ChatGPT linking is not yet available on Android', async () => {

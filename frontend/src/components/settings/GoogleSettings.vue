@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { t, messageText, errorText } from '../../i18n'
 
-import { nextTick, onMounted, ref, useId } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useId } from 'vue'
 import Button from 'primevue/button'
 import { testGoogleDrive, type GoogleCapability, type GoogleConnection } from '../../api'
 import { googleLogin } from '../../googleAuth'
@@ -10,6 +10,7 @@ import ProviderButtons from '../auth/ProviderButtons.vue'
 import GoogleSetup from './GoogleSetup.vue'
 import AndroidGoogleSettings from '../../android/AndroidGoogleSettings.vue'
 import { isAndroidWorkspace } from '../../android/nativeApi'
+import { openDefaultBrowserSignIn } from '../../browserSignIn'
 defineProps<{ googleOnly?: boolean; onboarding?: boolean }>()
 const id = useId()
 
@@ -60,7 +61,9 @@ async function connect() {
     return
   }
   return perform(async () => {
-  window.location.assign(await googleLogin.authorizationUrl(choices.value))
+    if (await openDefaultBrowserSignIn('google', { capabilities: choices.value })) {
+      notice.value = t('Finish sign-in in your browser, then return to Application Tracker.')
+    } else window.location.assign(await googleLogin.authorizationUrl(choices.value))
   })
 }
 async function configured() {
@@ -85,7 +88,18 @@ function driveTest() { return perform(async () => {
   try { notice.value = (await testGoogleDrive(recoveryKey.value.trim())).message }
   finally { recoveryKey.value = '' }
 }) }
-onMounted(() => { if (!isAndroidWorkspace()) void load() })
+function refreshOnReturn() {
+  if (!isAndroidWorkspace() && !busy.value && document.visibilityState !== 'hidden') void load()
+}
+onMounted(() => {
+  if (!isAndroidWorkspace()) void load()
+  window.addEventListener('focus', refreshOnReturn)
+  document.addEventListener('visibilitychange', refreshOnReturn)
+})
+onUnmounted(() => {
+  window.removeEventListener('focus', refreshOnReturn)
+  document.removeEventListener('visibilitychange', refreshOnReturn)
+})
 </script>
 
 <template>

@@ -267,6 +267,12 @@ def general_resume(data_dir: Path) -> dict | None:
 
 
 def save_general_resume(data_dir: Path, upload: UploadFile) -> dict:
+    from app.resume_storage import resume_lock
+    with resume_lock(data_dir):
+        return _save_general_resume(data_dir, upload)
+
+
+def _save_general_resume(data_dir: Path, upload: UploadFile) -> dict:
     filename = _clean_filename(upload.filename)
     if Path(filename).suffix.lower() not in {'.pdf', '.docx', '.txt', '.md'}:
         raise InvalidApplication('Upload a PDF, DOCX, UTF-8 text or Markdown resume')

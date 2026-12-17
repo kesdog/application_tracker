@@ -12,6 +12,8 @@ from app.routes.dependencies import local_only, google_human
 
 def create_router(application: FastAPI, settings: Settings) -> APIRouter:
     routes = APIRouter()
+    from app.browser_signin import browser_signin_router
+    routes.include_router(browser_signin_router(application, settings))
     hosted = settings.app_mode == "hosted"
 
     @routes.get('/api/connections', dependencies=[Depends(local_only)])

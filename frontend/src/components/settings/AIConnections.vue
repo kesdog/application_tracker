@@ -6,6 +6,7 @@ import Button from 'primevue/button'
 import { ApiRequestError } from '../../api'
 import { connectClaude, disconnectAI, getAIConnections, getAIModels, startChatGPT, testAI, type AIConnections, type AIProvider } from '../../aiConnections'
 import { isAndroidWorkspace } from '../../android/nativeApi'
+import { openDefaultBrowserSignIn } from '../../browserSignIn'
 
 const connections = ref<AIConnections | null>(null)
 const emit = defineEmits<{ connector: [provider: AIProvider] }>()
@@ -60,6 +61,10 @@ function load() { return perform(async () => {
   applyConnections(await getAIConnections())
 }) }
 function chatgpt() { return perform(async () => {
+  if (!isAndroidWorkspace() && await openDefaultBrowserSignIn('chatgpt', { account: account.value })) {
+    notice.value = t('Finish sign-in in your browser, then return to Application Tracker.')
+    return
+  }
   const result = await startChatGPT(account.value)
   if (isAndroidWorkspace()) notice.value = t("Finish sign-in in your browser, then return to Application Tracker.")
   window.location.assign(result.authorization_url)

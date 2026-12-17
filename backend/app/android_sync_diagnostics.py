@@ -41,7 +41,12 @@ class AndroidSyncDiagnostics:
         with self.lock:
             events = list(self.events)
         status = sync.status() if sync else {}
+        personal = getattr(sync, 'personal', None)
+        personal_status = personal.status() if personal else {}
         return {'format': 1, 'client': 'android-full-workspace', 'account_connected': bool(google.status()['connected']),
+                'personal_sync': {'enabled': bool(personal_status.get('enabled')), 'pending_uploads': personal_status.get('pending_uploads', 0),
+                    'conflicts': personal_status.get('conflicts', 0), 'waiting_for_applications': personal_status.get('waiting_for_applications', 0),
+                    'error': bool(personal_status.get('error')), 'last_success': personal_status.get('last_success')},
                 'initialized': bool(status.get('initialized')), 'recovery_required': bool(status.get('recovery_required')),
                 'pending_uploads': status.get('pending_uploads', 0), 'pending_downloads': status.get('pending_downloads', 0),
                 'sync_error': bool(status.get('error')), 'sync_error_code': getattr(sync, 'failure_kind', None) if getattr(sync, 'failure_kind', None) in CODES else None,

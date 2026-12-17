@@ -1,5 +1,6 @@
 """Thin human-only endpoints; agents keep their existing six permissions."""
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from app.sync.engine import SyncError
@@ -19,6 +20,15 @@ class Resolve(WireModel):
 
 class PairPhone(WireModel):
     confirm_encrypted_google_storage: bool
+
+
+class PersonalSettings(WireModel):
+    enabled: bool
+
+
+class PersonalResolution(WireModel):
+    expected_heads: list[str] = Field(min_length=1, max_length=1000)
+    choice: str = Field(min_length=1, max_length=40)
 
 
 class ProbeStart(WireModel):
@@ -49,6 +59,32 @@ def sync_router():
     @router.get('/status')
     def status(engine=Depends(human)):
         return engine.status()
+
+    @router.get('/personal/status')
+    def personal_status(engine=Depends(human)):
+        return JSONResponse(engine.personal.status(), headers={'Cache-Control': 'no-store'})
+
+    @router.put('/personal/settings')
+    def personal_settings(data: PersonalSettings, request: Request, engine=Depends(human)):
+        # Local-mode PUTs need the same origin check as connection POSTs.
+        if request.headers.get('origin') != str(request.base_url).rstrip('/'):
+            raise HTTPException(403, 'Manage CV and contact sync from this workspace')
+        try:
+            return engine.personal.configure(data.enabled)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.get('/personal/conflicts')
+    def personal_conflicts(engine=Depends(human)):
+        return JSONResponse(engine.personal.conflicts(), headers={'Cache-Control': 'no-store'})
+
+    @router.post('/personal/conflicts/{record_key}/resolve')
+    def personal_resolve(record_key: str, data: PersonalResolution, engine=Depends(human)):
+        try:
+            return engine.personal.resolve(record_key, data.expected_heads, data.choice)
+        except ValueError:
+            # Validation errors can contain private CV/contact input values.
+            raise HTTPException(409, 'This version could not be applied. Sync again and review the current versions.') from None
 
     @router.post('/initialize')
     def initialize(data: Initialize, engine=Depends(human)):

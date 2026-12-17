@@ -21,6 +21,14 @@ export interface SyncStatus {
   devices?: { device_id: string; last_seen: string; acknowledgments: Record<string, number> }[]
 }
 export type CompactState = Record<string, string | number | boolean | null>
+export interface PersonalSyncStatus {
+  enabled: boolean; running: boolean; pending_uploads: number; conflicts: number
+  waiting_for_applications: number; last_success: string | null; error: string | null
+}
+export interface PersonalConflict {
+  key: string; heads: string[]; reason: string
+  versions: { head: string; filename: string | null; contact_name: string | null; deleted: boolean; preview?: string }[]
+}
 export interface SyncConflict {
   id: string
   record_key: string
@@ -48,6 +56,22 @@ export class SyncClient {
     return response.json()
   }
   status() { return this.call<SyncStatus>('/status') }
+  personalStatus() { return this.call<PersonalSyncStatus>('/personal/status') }
+  personalConflicts() { return this.call<PersonalConflict[]>('/personal/conflicts') }
+  async configurePersonal(enabled: boolean) {
+    const response = await this.request(this.base + '/personal/settings', this.authorize({
+      method: 'PUT', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    }))
+    const data = await response.json()
+    if (!response.ok) throw new Error(typeof data?.detail === 'string' ? data.detail : t('CV and contact sync settings could not be saved.'))
+    return data as PersonalSyncStatus
+  }
+  resolvePersonal(conflict: PersonalConflict, choice: string) {
+    return this.call<PersonalSyncStatus>(`/personal/conflicts/${encodeURIComponent(conflict.key)}/resolve`, {
+      expected_heads: conflict.heads, choice,
+    })
+  }
   preparePhone() { return this.call<{ recovery_export: string; status: SyncStatus }>('/pair-phone', { confirm_encrypted_google_storage: true }) }
   startProbe(clientId: string) { return this.call<ProbeChallenge>('/probe/start', { phone_client_id: clientId }) }
   verifyProbe(probe: string, file: string, batch: string) { return this.call<{ verified: boolean }>('/probe/verify', { probe_id: probe, phone_file_id: file, phone_batch_id: batch }) }

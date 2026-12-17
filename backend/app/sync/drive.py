@@ -12,8 +12,9 @@ ACCOUNT_RECOVERY = 'tracker-account-recovery-v1.json'
 
 
 class DriveTransport:
-    def __init__(self, connection):
+    def __init__(self, connection, *, prefix=PREFIX, protocol='tracker-sync-v1'):
         self.connection = connection
+        self.prefix, self.protocol = prefix, protocol
 
     def identity(self):
         with Session(self.connection.engine) as session:
@@ -74,7 +75,7 @@ class DriveTransport:
             if token:
                 params['pageToken'] = token
             page = self.connection.api('drive', 'GET', 'drive/v3/files', params=params).json()
-            files.extend(item for item in page.get('files', []) if item.get('name', '').startswith(PREFIX))
+            files.extend(item for item in page.get('files', []) if item.get('name', '').startswith(self.prefix))
             token = page.get('nextPageToken')
             if not token:
                 return files
@@ -83,7 +84,7 @@ class DriveTransport:
         page = self.connection.api('drive', 'GET', 'drive/v3/changes', params={
             'pageToken': cursor, 'spaces': 'appDataFolder', 'pageSize': 1000,
             'fields': 'nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,size,quotaBytesUsed))'}).json()
-        files = [item['file'] for item in page.get('changes', []) if not item.get('removed') and item.get('file', {}).get('name', '').startswith(PREFIX)]
+        files = [item['file'] for item in page.get('changes', []) if not item.get('removed') and item.get('file', {}).get('name', '').startswith(self.prefix)]
         removed = [item['fileId'] for item in page.get('changes', []) if item.get('removed')]
         return files, removed, page.get('nextPageToken') or page.get('newStartPageToken'), bool(page.get('nextPageToken'))
 
@@ -95,8 +96,8 @@ class DriveTransport:
         # A retry reuses the persisted batch ID; duplicate Drive names are safe.
         # The inbox checks the authenticated internal ID/content, never its name.
         boundary = 'sync-' + secrets.token_hex(16)
-        metadata = json.dumps({'name': PREFIX + batch_id, 'parents': ['appDataFolder'],
-                               'appProperties': {'protocol': 'tracker-sync-v1'}}).encode()
+        metadata = json.dumps({'name': self.prefix + batch_id, 'parents': ['appDataFolder'],
+                               'appProperties': {'protocol': self.protocol}}).encode()
         body = (f'--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'.encode() + metadata
                 + f'\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n'.encode() + value
                 + f'\r\n--{boundary}--\r\n'.encode())
@@ -110,6 +111,6 @@ class DriveTransport:
         if batch.kind != 'ack' or batch.mutations or str(batch.batch_id) != batch_id:
             raise ValueError('Refusing to remove a file that is not the expected disposable probe.')
         metadata = self.connection.api('drive', 'GET', f'drive/v3/files/{file_id}', params={'fields': 'name'}).json()
-        if metadata.get('name') != PREFIX + batch_id:
+        if metadata.get('name') != self.prefix + batch_id:
             raise ValueError('Probe metadata changed; preserve this file for review.')
         self.connection.api('drive', 'DELETE', f'drive/v3/files/{file_id}')

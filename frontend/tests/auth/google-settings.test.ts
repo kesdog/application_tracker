@@ -4,6 +4,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import GoogleSettings from '../../src/components/settings/GoogleSettings.vue'
 import * as api from '../../src/api'
+import { openDefaultBrowserSignIn } from '../../src/browserSignIn'
+vi.mock('../../src/browserSignIn', () => ({ openDefaultBrowserSignIn: vi.fn().mockResolvedValue(false) }))
 
 vi.mock('../../src/api', async original => ({ ...await original<typeof import('../../src/api')>(), getConnections: vi.fn(), getGoogleClientSetup: vi.fn(), startGoogle: vi.fn(), disconnectGoogle: vi.fn(), testGoogleDrive: vi.fn() }))
 enableAutoUnmount(afterEach)
@@ -18,6 +20,19 @@ it('shows callback errors in Settings and removes them from the address', async 
   const wrapper = mount(GoogleSettings, { global }); await flushPromises()
   expect(wrapper.get('[role=alert]').text()).toBe('Google signing certificates could not be reached.')
   expect(window.location.hash).toBe('#/settings?tab=connections')
+})
+
+it('opens Google in the default browser and refreshes the grant when the app regains focus', async () => {
+  vi.mocked(openDefaultBrowserSignIn).mockResolvedValueOnce(true)
+  const wrapper = mount(GoogleSettings, { global }); await flushPromises()
+  await wrapper.findAll('input[type=checkbox]')[0]!.setValue(true)
+  await button(wrapper, 'Connect Google').trigger('click'); await flushPromises()
+  expect(openDefaultBrowserSignIn).toHaveBeenLastCalledWith('google', { capabilities: ['drive'] })
+  expect(api.startGoogle).not.toHaveBeenCalled()
+  expect(wrapper.text()).toContain('Finish sign-in in your browser')
+  vi.mocked(api.getConnections).mockResolvedValue({ google: connected })
+  window.dispatchEvent(new Event('focus')); await flushPromises()
+  expect(wrapper.text()).toContain('owner@example.com')
 })
 
 it('allows identity-only connection and requests only explicitly chosen optional capabilities', async () => {

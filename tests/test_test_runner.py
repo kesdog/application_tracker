@@ -100,10 +100,19 @@ def test_frontend_import_graph_tracks_transitive_components_and_raw_assets():
 
 
 def test_ai_connections_select_auth_checks():
+    assert runner.select(['backend/app/browser_signin.py'], graph={})[0] == {'auth', 'system', 'agent'}
     assert runner.select(['backend/app/android_sync_diagnostics.py'], graph={})[0] == {'system', 'sync'}
     assert runner.select(['backend/app/ai_connections.py'], graph={})[0] == {'auth', 'followups', 'applications', 'interviews', 'agent'}
     assert runner.select(['backend/app/ai_providers.py'], graph={})[0] == {'auth', 'followups', 'applications', 'interviews', 'agent'}
     assert runner.select(['backend/app/android_chatgpt.py'], graph={})[0] == {'auth', 'system', 'followups', 'applications', 'interviews', 'agent'}
+
+
+def test_personal_sync_dependencies_select_cv_contact_and_migration_checks():
+    expected = {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'}
+    for module in ('personal', 'personal_models', 'personal_domain', 'personal_projection', 'personal_journal', 'personal_batches'):
+        assert runner.select([f'backend/app/sync/{module}.py'], graph={})[0] == expected
+    assert runner.select(['backend/app/contact_autofill.py'], graph={})[0] == {'applications', 'sync', 'auth'}
+    assert runner.select(['backend/app/resume_storage.py'], graph={})[0] == {'documents', 'sync', 'auth', 'system'}
 
 
 def test_google_identity_selects_both_logins_and_authorized_provider_consumers():

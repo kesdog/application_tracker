@@ -35,6 +35,7 @@ class SyncEngine:
         self.lock = threading.Lock()
         self.failure_kind = None
         self.failure_type = None
+        self.personal = None
 
     def status(self):
         with Session(self.engine) as session:
@@ -57,13 +58,15 @@ class SyncEngine:
                 'warnings': (['Compact sync exceeds 50 MB'] if workspace.remote_bytes > 50_000_000 else [])
                     + (['Drive object count exceeds 2,000'] if workspace.remote_objects > 2000 else [])}
 
-    def initialize(self, label, recovery=None):
+    def initialize(self, label, recovery=None, *, seed_local=False):
         subject = self.transport.identity()
         with self.lock, Session(self.engine) as session:
             session.info['sync_import'] = True
             existing = session.get(SyncWorkspace, 1)
             if existing and not existing.restored:
                 raise SyncError('This workspace is already enrolled')
+            if seed_local and existing:
+                raise SyncError('Local seeding requires a device that has not been enrolled')
             if recovery:
                 try:
                     version, workspace_id, encoded, binding = recovery.strip().split('.')
@@ -82,7 +85,7 @@ class SyncEngine:
                 workspace_id, key = str(uuid4()), secrets.token_bytes(32)
             if existing and (existing.workspace_id != workspace_id or existing.subject != subject):
                 raise SyncError('Recovery workspace or Google account does not match')
-            if recovery and not existing and any(session.scalar(select(func.count()).select_from(cls)) for cls in DOMAIN):
+            if recovery and not existing and not seed_local and any(session.scalar(select(func.count()).select_from(cls)) for cls in DOMAIN):
                 raise SyncError('Pair into an empty workspace; keep a portable backup of existing local records')
             # Prove the recovery key/account against an existing authenticated
             # object before storing enrollment or touching any local domain row.
@@ -95,9 +98,14 @@ class SyncEngine:
                     if json.loads(value).get('header', {}).get('workspace_id') != workspace_id:
                         continue
                     batch = open_envelope(value, key, workspace_id)
+                    # Explicit desktop seeding may reuse a phone's empty bootstrap,
+                    # but must never overwrite an account that already has records.
+                    if seed_local and batch.mutations:
+                        raise SyncError('The cloud workspace already contains records. Review a merge before publishing local data.')
                     if batch.kind in {'checkpoint', 'events'}:
                         found = True
-                        break
+                        if not seed_local:
+                            break
                 if not found:
                     raise SyncError('No authenticated sync state was found for recovery')
             session.rollback()
@@ -106,7 +114,7 @@ class SyncEngine:
             if current and not current.restored:
                 raise SyncError('This workspace was enrolled by another request')
             existing = current
-            if recovery and existing is None and any(session.scalar(select(func.count()).select_from(cls)) for cls in DOMAIN):
+            if recovery and existing is None and not seed_local and any(session.scalar(select(func.count()).select_from(cls)) for cls in DOMAIN):
                 raise SyncError('Pair into an empty workspace; local records changed during enrollment')
             reference = 'sync-' + str(uuid4())
             self.secrets.put(reference, {'key': encode_key(key)})
@@ -117,7 +125,7 @@ class SyncEngine:
             session.add(workspace)
             try:
                 session.flush()
-                if not recovery:
+                if not recovery or seed_local:
                     for cls, entity in DOMAIN.items():
                         fields = [getattr(cls, name) for name in STATES[entity].model_fields if name != 'deleted']
                         if entity == 'application':
@@ -162,7 +170,7 @@ class SyncEngine:
             recovery = pairing_export(workspace.workspace_id, self._key(workspace), workspace.subject)
             self.transport.save_account_recovery(recovery)
 
-    def setup_from_account(self, label='Android', *, progress=None):
+    def setup_from_account(self, label='Android', *, progress=None, seed_local=False):
         step = progress or (lambda _stage: None)
         step('start')
         status = self.status()
@@ -174,7 +182,7 @@ class SyncEngine:
             if not recovery and self.transport.list_files():
                 raise SyncError('Your older encrypted tracker needs an update on its existing device. Open that device and run sync once, then try again here. Your data has been kept.')
             step('local_setup')
-            self.initialize(label, recovery)
+            self.initialize(label, recovery, seed_local=seed_local)
             returning = bool(recovery)
         step('transfer')
         result = self.run(manual=True, wait=True)
@@ -508,6 +516,8 @@ class SyncEngine:
                     if snapshot:
                         snapshot.uploaded = True
                     session.commit()
+            if self.personal is not None:
+                self.personal.run()
             with Session(self.engine) as session:
                 workspace = session.get(SyncWorkspace, 1)
                 workspace.last_success, workspace.last_error = utc_now(), None

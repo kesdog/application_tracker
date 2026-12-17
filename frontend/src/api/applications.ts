@@ -2,6 +2,12 @@
 import type { ApplicationCreate, Application, ApplicationFilters, OutcomeReviewPage, PostingCheckResult, PostingReviewPlan, PostingReviewInput, ApplicationSyncStatus, DraftResult, GeneralResume, ApplicationUpdate } from './types'
 import { request } from './client'
 
+export interface ContactSuggestion {
+  id: string; company: string; contact_name: string | null; contact_email: string | null
+  phone_number: string | null; contact_type: 'EMAIL' | 'PHONE'; source_url: string | null; requires_review: boolean
+}
+export const getContactSuggestions = () => request<ContactSuggestion[]>('/api/applications/contact-suggestions')
+
 export const getApplicationSync = (): Promise<ApplicationSyncStatus> => request('/api/applications/sync/status')
 
 export const startApplicationSync = (data?: { lookback_months?: number; include_publicity?: boolean }): Promise<ApplicationSyncStatus> => request('/api/applications/sync', {

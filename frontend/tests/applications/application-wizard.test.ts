@@ -4,18 +4,19 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import Select from 'primevue/select'
 import AddApplication from '../../src/AddApplication.vue'
-import { createApplication, listApplications, validateContact, type Application } from '../../src/api'
+import { createApplication, getContactSuggestions, listApplications, validateContact, type Application } from '../../src/api'
 import { applicationPayload, blankApplicationDraft, blankWizardOptions, wizardErrors } from '../../src/applicationWizard'
 import { historyValues } from '../../src/settings/applicationAddressBook'
 import { decideMailReview, getMailReviewPosting, getMailReviewPreview } from '../../src/workspaceApi'
 
-vi.mock('../../src/api', async importOriginal => ({ ...await importOriginal<typeof import('../../src/api')>(), createApplication: vi.fn(), listApplications: vi.fn(), validateContact: vi.fn() }))
+vi.mock('../../src/api', async importOriginal => ({ ...await importOriginal<typeof import('../../src/api')>(), createApplication: vi.fn(), listApplications: vi.fn(), getContactSuggestions: vi.fn(), validateContact: vi.fn() }))
 vi.mock('../../src/workspaceApi', async original => ({ ...await original<typeof import('../../src/workspaceApi')>(), decideMailReview: vi.fn(), getMailReviewPosting: vi.fn(), getMailReviewPreview: vi.fn() }))
 enableAutoUnmount(afterEach)
 const global = { plugins: [[PrimeVue, { unstyled: true }] as [typeof PrimeVue, { unstyled: boolean }]] }
 beforeEach(() => {
   vi.stubGlobal('matchMedia', vi.fn().mockImplementation(query => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   vi.mocked(listApplications).mockReset().mockResolvedValue([])
+  vi.mocked(getContactSuggestions).mockReset().mockResolvedValue([])
   vi.mocked(createApplication).mockReset().mockImplementation(async payload => ({ ...payload, id: 'saved', duplicate_warnings: [] }) as unknown as Application)
   vi.mocked(validateContact).mockReset().mockImplementation(async data => data)
 })
@@ -105,6 +106,22 @@ it('reuses legacy phone-only contacts without changing the employer or requiring
   expect((wrapper.get('input[type="tel"]').element as HTMLInputElement).value).toBe('+33612345678')
   await advance(wrapper); await advance(wrapper)
   expect(createApplication).toHaveBeenCalledWith(expect.objectContaining({ company: 'Example', contact_name: 'Recruiter', contact_type: 'PHONE', phone_number: '+33612345678' }))
+})
+
+it('offers synced recipient suggestions for explicit autofill with their source', async () => {
+  vi.mocked(getContactSuggestions).mockResolvedValue([{ id: 'candidate:published', company: 'Previous employer',
+    contact_name: 'Published Recruiter', contact_email: 'published@example.test', phone_number: null,
+    contact_type: 'EMAIL', source_url: 'https://previous.example/team', requires_review: true }])
+  const wrapper = mount(AddApplication, { global }); await flushPromises()
+  await fillRole(wrapper); await fillPosting(wrapper)
+  await wrapper.get('input#has-contact').setValue(true)
+  expect((wrapper.get('input[type=email]').element as HTMLInputElement).value).toBe('')
+  const select = wrapper.findAllComponents(Select).find(item => item.props('inputId') === 'saved-contact')!
+  expect(select.props('options')?.[0]?.label).toContain('Review source')
+  select.vm.$emit('update:modelValue', 'candidate:published'); await flushPromises()
+  expect((wrapper.get('input[type=email]').element as HTMLInputElement).value).toBe('published@example.test')
+  expect(wrapper.get('a[href="https://previous.example/team"]').text()).toBe('View source')
+  expect(createApplication).not.toHaveBeenCalled()
 })
 
 it('saves optional notes and reminder values selected directly without redundant opt-in checkboxes', async () => {

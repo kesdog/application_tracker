@@ -5,6 +5,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import Button from 'primevue/button'
 import PhoneCompatibility from './PhoneCompatibility.vue'
 import PhonePairingLink from './PhonePairingLink.vue'
+import PersonalSyncSettings from './PersonalSyncSettings.vue'
 import { syncClient, type SyncStatus, type SyncConflict, type CompactState } from '../../syncClient'
 import { isAndroidWorkspace } from '../../android/nativeApi'
 
@@ -20,6 +21,7 @@ const confirmed = ref<Record<string, boolean>>({})
 const busy = ref(false)
 const progress = ref('')
 const error = ref('')
+const personal = ref<InstanceType<typeof PersonalSyncSettings> | null>(null)
 async function load() {
   status.value = await syncClient.status()
   conflicts.value = status.value.conflicts ? await syncClient.conflicts() : []
@@ -42,7 +44,7 @@ function initialize() { return perform(async () => {
   recovery.value = result.recovery_export; pairing.value = ''; consent.value = false
   await load()
 }) }
-function run() { return perform(async () => { status.value = await syncClient.run(); await load() }, 'Synchronizing…') }
+function run() { return perform(async () => { status.value = await syncClient.run(); await load(); await personal.value?.refresh() }, 'Synchronizing…') }
 function resolve(conflict: SyncConflict) { return perform(async () => {
   if (!confirmed.value[conflict.id]) return
   await syncClient.resolve(conflict, choices.value[conflict.id]!)
@@ -69,7 +71,7 @@ onUnmounted(() => window.removeEventListener('tracker:android-sync-changed', syn
     <p v-if="busy" class="sync-progress" role="status" aria-live="polite"><span class="sync-spinner" aria-hidden="true" />{{ t(progress) }}</p>
     <PhonePairingLink v-if="!isAndroidWorkspace()" :drive-ready="driveReady" :account-email="accountEmail" @prepared="status = $event" />
     <details><summary>{{ t('About encrypted sync') }}</summary>
-      <p>{{ t("Synchronize application summaries, tasks, interview schedules and follow-up state through your Google account. Documents, notes, contacts, message content and Google credentials stay on their device.") }}</p>
+      <p>{{ t('Application summaries, tasks, interviews and follow-up state synchronize as encrypted compact records. CVs and contacts synchronize only when enabled below. Notes, message content and credentials stay local.') }}</p>
       <p>{{ t('Uploaded changes reach another device when it checks Drive. Pair the independent phone app using your saved recovery export. Compact sync does not replace portable backups; journal deletion is disabled.') }}</p>
       <p v-if="!isAndroidWorkspace()"><a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></p>
     </details>
@@ -91,10 +93,11 @@ onUnmounted(() => window.removeEventListener('tracker:android-sync-changed', syn
       <Button type="button" severity="secondary" @click="recovery = ''">{{ t("I saved it — hide") }}</Button>
     </div>
     <template v-if="status?.initialized">
+      <PersonalSyncSettings ref="personal" :drive-ready="driveReady && !status.recovery_required" @synced="load" />
       <p><strong>{{ status.label }}</strong> · {{ status.last_success ? t("Last completed check: {p0}", { p0: formatTimestamp(status.last_success) }) : t("No completed sync yet") }}</p>
       <p v-if="status.running" role="status">{{ t("Sync is running. Local edits remain saved; refresh this status to check progress.") }}</p>
       <p aria-live="polite">{{ status.pending_uploads }} {{ t("waiting to upload ·") }} {{ status.pending_downloads }} {{ t("remote changes awaiting application ·") }} {{ status.conflicts }} {{ t("records need review") }}</p>
-      <details><summary>{{ t('Show sync diagnostics') }}</summary><p>{{ t("Drive usage:") }} {{ ((status.remote_bytes ?? 0) / 1000000).toFixed(2) }} {{ t("MB ·") }} {{ status.remote_objects ?? 0 }} {{ t("observed files. Overall Google storage quota is unavailable.") }}</p></details>
+      <details><summary>{{ t('Show sync diagnostics') }}</summary><p>{{ t('Compact sync Drive usage:') }} {{ ((status.remote_bytes ?? 0) / 1000000).toFixed(2) }} {{ t("MB ·") }} {{ status.remote_objects ?? 0 }} {{ t("observed files. Overall Google storage quota is unavailable.") }}</p></details>
       <p v-if="status.error" role="alert">{{ errorText(String((status.error) ?? '')) }}</p>
       <p v-for="warning in status.warnings" :key="warning" role="status">{{ messageText(warning) }}</p>
       <div class="actions"><Button type="button" :disabled="busy || !driveReady || status.recovery_required" @click="run">{{ t("Sync now") }}</Button>

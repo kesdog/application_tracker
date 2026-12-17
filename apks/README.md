@@ -8,13 +8,17 @@ Open these links on your Android phone to download the APK directly from GitHub.
 | [Lightweight phone APK](https://github.com/kesdog/application_tracker/raw/refs/heads/main/apks/ApplicationTracker-0.16.0-android-universal-preview.apk) | Independent encrypted phone workspace | Android 8 or later |
 
 The variants use different Android package IDs and can be installed together.
-Both use debug signing and version code **4**. The lightweight package is
+Both use debug signing and version code **5**. The lightweight package is
 `com.applicationtracker.phone.preview`; the full workspace is
 `com.applicationtracker.workspace`.
 
 The full workspace includes native Android Google startup and account-based sync
 recovery. The lightweight phone shell is a separate application.
-Build 4 adds sync diagnostic reports and preserves the current form when rotating.
+Build 5 opens web sign-in links in the default browser and adds encrypted CV/contact
+sync to the full workspace. Enable **Encrypted CVs and contacts** in Settings →
+Connections → device sync on each full-workspace installation. The lightweight
+phone client does not import CVs or contacts. Sync diagnostic reports and rotation
+handling are included.
 
 Android may ask you to allow installation from the browser or file manager used
 to open the download. Review its installation prompt. Keep a separate backup of

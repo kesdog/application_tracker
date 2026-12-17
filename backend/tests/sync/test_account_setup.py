@@ -1,4 +1,6 @@
 import pytest
+from sqlalchemy.orm import Session
+from app.models import Application
 from sync_support import create_application, state
 
 
@@ -43,3 +45,41 @@ def test_empty_account_reopens_on_second_device(replicas):
     account_recovery(remote)
     create('first').setup_from_account()
     assert create('second').setup_from_account()['ready']
+
+
+def test_desktop_seeds_existing_empty_phone_workspace_without_losing_local_data(replicas):
+    create, remote = replicas
+    account_recovery(remote)
+    phone = create('phone')
+    phone.setup_from_account()
+    desktop = create('desktop')
+    entity_id = create_application(desktop, description='Private local description')
+    with pytest.raises(ValueError, match='empty workspace'):
+        desktop.initialize('Desktop', remote.account_recovery())
+    assert desktop.setup_from_account('Desktop', seed_local=True)['ready']
+    assert desktop.status()['workspace_id'] == phone.status()['workspace_id']
+    assert desktop.status()['pending_uploads'] == 0
+    assert phone.run(manual=True)['error'] is None
+    assert state(phone, entity_id)['company'] == 'Company'
+    with Session(desktop.engine) as session:
+        assert session.get(Application, entity_id).description == 'Private local description'
+    with Session(phone.engine) as session:
+        assert session.get(Application, entity_id).description != 'Private local description'
+
+
+def test_local_seed_rejects_nonempty_cloud_even_after_empty_bootstrap(replicas):
+    create, remote = replicas
+    account_recovery(remote)
+    phone = create('phone')
+    phone.setup_from_account()
+    create_application(phone, company='Phone record')
+    phone.run(manual=True)
+    desktop = create('desktop')
+    entity_id = create_application(desktop, company='Desktop record')
+    before = remote.list_files()
+    with pytest.raises(ValueError, match='already contains records'):
+        desktop.setup_from_account('Desktop', seed_local=True)
+    assert not desktop.status()['initialized']
+    assert remote.list_files() == before
+    with Session(desktop.engine) as session:
+        assert session.get(Application, entity_id).company == 'Desktop record'

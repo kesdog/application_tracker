@@ -36,6 +36,19 @@ checks before relying on valuable records.
 
 ## Full workspace investigation
 
+Web-based sign-in links open the user's default browser rather than a provider
+app or embedded WebView. Android Google Drive authorization uses Google's native
+system consent screen: Android OAuth clients do not support the desktop loopback
+redirect used by browser-based desktop sign-in.
+
+The full workspace can optionally synchronize the General CV, application CV
+files, application contacts, saved follow-up recipients and discovered recipient
+candidates. Enable **Encrypted CVs and contacts** on both devices, then run sync.
+Files and contact values use a separate authenticated encrypted channel; older
+compact clients ignore it. Imported candidates remain reviewable suggestions,
+and message approval stays local. See [personal sync](../docs/PERSONAL_SYNC.md)
+for the scope, account recovery and conflict behavior.
+
 The separate `full-workspace` project is an experimental host for the existing
 desktop interface and backend. It now includes native Google Drive consent,
 Android Keystore-backed sync keys, and the existing compact encrypted sync
