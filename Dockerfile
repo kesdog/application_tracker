@@ -3,7 +3,7 @@ ARG VITE_PRIMEUI_LICENSE_KEY
 ENV VITE_PRIMEUI_LICENSE_KEY=$VITE_PRIMEUI_LICENSE_KEY
 WORKDIR /src/frontend
 RUN npm install -g pnpm@11.19.0
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
