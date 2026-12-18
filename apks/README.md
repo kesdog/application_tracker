@@ -8,7 +8,8 @@ Open these links on your Android phone to download the APK directly from GitHub.
 | [Lightweight phone APK](https://github.com/kesdog/application_tracker/raw/refs/heads/main/apks/ApplicationTracker-0.17.0-android-universal-preview.apk) | Independent encrypted phone workspace with native Google pairing and motivation letters | Android 8 or later |
 
 The variants use different Android package IDs and can be installed together.
-Both use debug signing and version code **6**. The lightweight package is
+Both use debug signing. The full workspace is build **7**; the lightweight APK
+remains build **6**. The lightweight package is
 `com.applicationtracker.phone.preview`; the full workspace is
 `com.applicationtracker.workspace`.
 
@@ -16,9 +17,18 @@ The full workspace includes native Android Google startup and account-based sync
 recovery. The lightweight phone shell is a separate application.
 Build 6 adds motivation-letter editing and PDF/TXT attachments, native phone file
 export and provider services, encrypted letter/evidence sync and explicit local
-phone workspace migration. Web sign-in links use the default browser. Encrypted CV/contact
-sync to the full workspace. Enable **Encrypted CVs and contacts** in Settings →
-Connections → device sync on each full-workspace installation. The lightweight
+phone workspace migration. Web sign-in links use the default browser.
+
+Full-workspace build **7** automatically synchronizes CVs, contacts, follow-up
+templates and motivation-letter templates through encrypted Google app-data
+storage. Sign into the same Google account on each device; no per-device enable
+switch is needed. Template variables remain in the shared text and resolve for
+the selected application in the mobile editors. Update the desktop app too so
+both devices can read the shared template format. This build also fixes the
+native Android account connection for the letter and CV sync channels.
+
+Install the full-workspace APK over the existing installation to keep local data.
+Its package and signing certificate match the previous download. The lightweight
 phone client does not import CVs or contacts. Sync diagnostic reports and rotation
 handling are included.
 

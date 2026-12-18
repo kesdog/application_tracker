@@ -1,4 +1,4 @@
-"""Durable, opt-in CV/contact journal; compact v1 remains independent."""
+"""Durable CV/contact/template journal; compact v1 remains independent."""
 from sqlalchemy import JSON, LargeBinary, String, CheckConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -9,7 +9,7 @@ class PersonalSyncSettings(Base):
     __tablename__ = 'personal_sync_settings'
     __table_args__ = (CheckConstraint('id = 1', name='single_personal_sync_settings'),)
     id: Mapped[int] = mapped_column(primary_key=True, default=1)
-    enabled: Mapped[bool] = mapped_column(default=False)
+    enabled: Mapped[bool] = mapped_column(default=True)
     last_success: Mapped[str | None] = mapped_column(String(40))
     error: Mapped[str | None] = mapped_column(String(300))
 

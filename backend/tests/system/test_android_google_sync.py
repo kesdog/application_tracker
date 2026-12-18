@@ -92,6 +92,41 @@ def test_refresh_rejects_changed_google_account_before_drive_write():
     assert paths == ['/v1/userinfo', '/v1/userinfo']
 
 
+def test_extra_channels_use_native_identity_without_a_desktop_account_database():
+    native = NativeGoogle()
+    def serve(request):
+        if request.url.host.startswith('openid'):
+            return httpx.Response(200, json={'sub': 'native-subject', 'email': 'one@example.test'})
+        return httpx.Response(200, json={'files': []})
+    drive = AndroidGoogleDrive(native, transport=httpx.MockTransport(serve))
+    drive.connect()
+    for prefix in ('tracker-personal-v2-', 'tracker-letters-v1-'):
+        channel = drive.scoped(prefix=prefix, protocol=prefix.rstrip('-'))
+        assert channel.identity() == 'native-subject'
+        assert channel.list_files() == []
+    drive.disconnect()
+    with pytest.raises(ValueError, match='Connect Google'):
+        channel.identity()
+
+
+def test_full_workspace_attaches_automatic_cv_and_letter_channels(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.config import Settings
+    from app.main import create_app
+    native = NativeGoogle()
+    drive = AndroidGoogleDrive(native, transport=httpx.MockTransport(lambda request:
+        httpx.Response(200, json={'sub': 'native-subject', 'email': 'one@example.test'})))
+    drive.connect()
+    store = AndroidSecretStore(NativeStore())
+    app = create_app(Settings(app_data_dir=tmp_path, _env_file=None), sync_transport=drive,
+        sync_store=store, google_store=store, sync_background=False)
+    with TestClient(app):
+        assert app.state.sync.letters is not None
+        app.state.sync.initialize('Android')
+        assert app.state.sync.personal.status()['enabled'] is True
+        assert app.state.sync.letters.compact.transport.scoped(prefix='tracker-letters-v1-', protocol='tracker-letters-v1').identity() == 'native-subject'
+
+
 def test_drive_error_does_not_repeat_a_write():
     native = NativeGoogle()
     requests = []
@@ -157,6 +192,13 @@ def test_revoked_access_is_marked_disconnected_and_can_restore_silently():
 
 
 def test_two_android_adapters_exchange_encrypted_records(tmp_path):
+    from io import BytesIO
+    from fastapi import UploadFile
+    from app.documents import save_general_resume, general_resume
+    from app.models import GeneralSettings
+    from app.followup_templates import current_settings
+    from app.sync.personal import PersonalSync
+    from app.sync.letter_sync import LetterSync
     files = []
 
     def serve(request):
@@ -191,16 +233,29 @@ def test_two_android_adapters_exchange_encrypted_records(tmp_path):
             engines.append(engine)
             drive = AndroidGoogleDrive(NativeGoogle(), transport=httpx.MockTransport(serve))
             drive.connect()
-            clients.append(SyncEngine(engine, drive, AndroidSecretStore(NativeStore())))
+            replica = SyncEngine(engine, drive, AndroidSecretStore(NativeStore()))
+            replica.personal = PersonalSync(replica, tmp_path / label)
+            replica.letters = LetterSync(replica, tmp_path / label)
+            clients.append(replica)
         desktop, phone = clients
         with Session(engines[0]) as session:
             record = Application(company='Synthetic company', job_title='Engineer', date_applied=date(2026, 12, 1), job_url='https://example.test/job')
             session.add(record); session.commit(); record_id = record.id
+            session.add(GeneralSettings(id=1, values={'signature': 'Shared Candidate',
+                'body_template': 'Following up at {company_name}. {signature}',
+                'motivation_letter_template': 'Letter for {position_name} at {company_name}. {signature}'}, revision=1))
+            session.commit()
+        save_general_resume(tmp_path / 'desktop', UploadFile(filename='CV.txt', file=BytesIO(b'Original synchronized CV')))
         recovery = desktop.initialize('Desktop')['recovery_export']
         assert desktop.run(manual=True)['error'] is None
         phone.initialize('Phone', recovery)
         assert phone.run(manual=True)['error'] is None
+        assert phone.personal.status()['enabled']
+        assert general_resume(tmp_path / 'phone')['text'] == 'Original synchronized CV'
         with Session(engines[1]) as session:
+            templates = current_settings(session)
+            assert templates['body_template'] == 'Following up at {company_name}. {signature}'
+            assert templates['motivation_letter_template'] == 'Letter for {position_name} at {company_name}. {signature}'
             record = session.get(Application, record_id)
             assert record.company == 'Synthetic company'
             record.company = 'Updated on phone'
@@ -210,6 +265,7 @@ def test_two_android_adapters_exchange_encrypted_records(tmp_path):
         with Session(engines[0]) as session:
             assert session.get(Application, record_id).company == 'Updated on phone'
         assert all(b'Synthetic company' not in item['data'] and b'Updated on phone' not in item['data'] for item in files)
+        assert all(b'Original synchronized CV' not in item['data'] and b'Shared Candidate' not in item['data'] for item in files)
     finally:
         for engine in engines:
             engine.dispose()

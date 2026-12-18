@@ -1,4 +1,4 @@
-"""Opt-in encrypted CV/contact transfer using the paired workspace key."""
+"""Automatic encrypted CV/contact/template transfer using the workspace key."""
 from datetime import datetime, timezone
 import hashlib
 import threading
@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session
 
 from app.resume_storage import resume_lock
 from app.sync.crypto import canonical
-from app.sync.drive import DriveTransport
 from app.sync.models import SyncWorkspace
 from app.sync.personal_journal import append, capture_local, merge_records, variants
 from app.sync.personal_models import PersonalSyncBatch, PersonalSyncEvent, PersonalSyncInbox, PersonalSyncRecord, PersonalSyncSettings
@@ -21,9 +20,10 @@ PREFIX = 'tracker-personal-v2-'
 
 
 class PersonalSync:
-    def __init__(self, compact, data_dir, *, transport=None):
+    def __init__(self, compact, data_dir, *, transport=None, automatic=True):
         self.compact, self.engine, self.data_dir = compact, compact.engine, data_dir
         self.transport = transport
+        self.automatic = automatic
         self.lock = threading.RLock()
         self.running = False
 
@@ -35,7 +35,9 @@ class PersonalSync:
                 PersonalSyncRecord.reason.is_not(None), PersonalSyncRecord.reason != 'missing_application')) or 0
             waiting = session.scalar(select(func.count()).select_from(PersonalSyncRecord).where(PersonalSyncRecord.reason == 'missing_application')) or 0
             observed = session.scalar(select(func.count()).select_from(PersonalSyncInbox)) or 0
-            return {'enabled': bool(settings and settings.enabled), 'running': self.running,
+            workspace = session.get(SyncWorkspace, 1)
+            connected = bool(workspace and not workspace.restored and workspace.secret_reference)
+            return {'enabled': connected and (settings.enabled if settings else self.automatic), 'running': self.running,
                 'remote_objects': observed,
                 'pending_uploads': pending, 'conflicts': conflicts, 'waiting_for_applications': waiting,
                 'last_success': settings.last_success if settings else None, 'error': settings.error if settings else None}
@@ -118,8 +120,12 @@ class PersonalSync:
             self.running = True
             try:
                 workspace_id, key = self._workspace()
+                with Session(self.engine) as session:
+                    if session.get(PersonalSyncSettings, 1) is None:
+                        session.add(PersonalSyncSettings(id=1, enabled=True))
+                        session.commit()
                 if self.transport is None:
-                    self.transport = DriveTransport(self.compact.transport.connection,
+                    self.transport = self.compact.transport.scoped(
                         prefix=PREFIX, protocol='tracker-personal-v2')
                 self._capture(workspace_id, key)
                 self._receive(workspace_id, key)
@@ -161,6 +167,10 @@ class PersonalSync:
                     continue
                 options = variants(session, record)
                 def preview(state):
+                    if 'subject_template' in state:
+                        labels = {'signature': 'Signature', 'language': 'Language', 'tone': 'Tone', 'instructions': 'Instructions',
+                            'subject_template': 'Subject', 'body_template': 'Message', 'motivation_letter_template': 'Motivation letter'}
+                        return '\n\n'.join(label + ': ' + state.get(name, '')[:3000] for name, label in labels.items())
                     if state.get('content_base64'):
                         try:
                             from app.documents import extract_evidence

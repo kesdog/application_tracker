@@ -16,7 +16,7 @@ it('shows accessible progress while loading and synchronizing', async () => {
   let finishSync!: (value: typeof status) => void
   mocks.run.mockReset().mockImplementation(() => new Promise(resolve => { finishSync = resolve }))
   const wrapper = mount(SyncSettings, { props: { driveReady: true }, global: {
-    plugins: [[PrimeVue, { unstyled: true }]], stubs: { PhonePairingLink: true, PhoneCompatibility: true },
+    plugins: [[PrimeVue, { unstyled: true }]], stubs: { PhonePairingLink: true, PhoneCompatibility: true, PersonalSyncSettings: { template: '<div />', methods: { refresh: async () => {} } } },
   } })
   await nextTick()
   expect(wrapper.get('[role="status"]').text()).toContain('Loading sync information')
@@ -25,5 +25,6 @@ it('shows accessible progress while loading and synchronizing', async () => {
   expect(wrapper.get('[role="status"]').text()).toContain('Synchronizing')
   finishSync(status); await flushPromises()
   expect(wrapper.text()).not.toContain('Synchronizing…')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   wrapper.unmount()
 })

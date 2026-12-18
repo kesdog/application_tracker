@@ -12,6 +12,12 @@ starting letter. Templates accept the existing application variables, including
 `{company_name}`, `{position_name}` and `{signature}`. Resolve missing variables
 and replace bracketed guidance before using a letter.
 
+The full desktop and Android workspace automatically synchronize this template,
+the follow-up subject/body templates, signature, language, tone and instructions
+through encrypted Google app-data storage. Variables remain in the shared text
+and resolve against the selected application on each device. Signing into the
+same Google account is sufficient; there is no separate per-device enable step.
+
 ## Uploads and PDF exports
 
 - New letter uploads accept readable PDF or UTF-8 TXT, up to 2 MiB and 30,000

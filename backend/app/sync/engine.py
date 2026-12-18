@@ -517,10 +517,12 @@ class SyncEngine:
                     if snapshot:
                         snapshot.uploaded = True
                     session.commit()
-            if self.letters is not None:
-                self.letters.run()
             if self.personal is not None:
                 self.personal.run()
+            if self.letters is not None:
+                # Imported templates/CVs must be available before letter evidence
+                # is captured on a freshly restored device.
+                self.letters.run()
             with Session(self.engine) as session:
                 workspace = session.get(SyncWorkspace, 1)
                 workspace.last_success, workspace.last_error = utc_now(), None

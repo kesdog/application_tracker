@@ -34,3 +34,15 @@ def test_per_record_preview_migration_requeues_without_changing_user_data(tmp_pa
         assert session.get(PersonalSyncRecord, record_key).snapshot == {'contact_name': 'Saved Contact'}
         assert session.get(PersonalSyncSettings, 1).enabled
     engine.dispose()
+
+
+def test_existing_device_no_longer_requires_personal_sync_opt_in(legacy_database, tmp_path):
+    with legacy_database('0039_letter_sync') as connection:
+        connection.execute(text('INSERT INTO personal_sync_settings (id,enabled) VALUES (1,0)'))
+    engine = create_database(tmp_path)
+    try:
+        migrate_database(engine)
+        with Session(engine) as session:
+            assert session.get(PersonalSyncSettings, 1).enabled
+    finally:
+        engine.dispose()

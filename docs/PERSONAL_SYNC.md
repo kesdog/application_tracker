@@ -1,13 +1,20 @@
 # Encrypted CV and contact sync
 
-The full desktop and Android workspace supports an additional, optional data
-channel. In Settings → Connections → device sync, enable **Encrypted CVs and
-contacts** on each device and choose **Save and sync**. The lightweight phone
+The full desktop and Android workspace automatically synchronize one user's data
+across devices connected to the same Google account. Signing in restores the
+workspace; CVs, contacts and shared templates require no per-device enable step.
+Sync checks run at startup and about every 30 seconds while the workspace is
+running, with retries after connection failures. Offline changes are retained.
+**Sync now** remains available for an immediate check. The lightweight phone
 client synchronizes compact application state and motivation letters through a
 separate encrypted channel; see [motivation letters](MOTIVATION_LETTERS.md).
 
 The additional channel includes:
 
+- Follow-up subject/body and motivation-letter templates, including their literal
+  `{company_name}`, `{position_name}` and other supported application variables.
+  Signature, language, tone and drafting instructions travel with the templates.
+  The full mobile editors resolve variables from the selected application.
 - The General CV, including its original file and filename.
 - CV files attached to active applications, including web references. Local disk
   references outside the workspace are not uploaded. The existing 20 MiB file
@@ -21,7 +28,8 @@ The additional channel includes:
 Notes, application descriptions, message bodies, provider tokens and local file
 paths are excluded from this optional CV/contact channel. The independent letter
 channel carries bounded CV text and job requirements for phone generation, plus
-letter attachments and templates. Original CV files remain opt-in. Application
+letter attachments and templates. Original CV files synchronize automatically in
+the full workspace. Application
 summaries still use the existing compact format.
 
 Each personal-data event is compressed and encrypted with AES-256-GCM before
@@ -44,8 +52,16 @@ in bundles without changing event identities; its old cloud files are retained.
 Independent contact-field
 changes merge. Competing CV/contact values keep the local version and appear for
 explicit version review. Before an incoming change replaces or removes a General
-CV, the previous file is preserved in the device's document history. Disabling the option stops personal-data transfer
-on that device; it does not delete existing encrypted cloud history.
+CV, the previous file is preserved in the device's document history. Concurrent
+template edits also preserve the local version for explicit conflict review.
+Updating an older installation enables automatic transfer; disconnecting Google
+leaves local data and existing encrypted cloud history intact.
+
+Templates are stored as authored text and applied to local settings with revision
+guards. New devices' untouched defaults do not replace saved templates. Imports
+do not rewrite previously prepared messages or approve anything. Open clean
+settings forms refresh after sync; unfinished edits remain available for review.
+Update both desktop and the full APK to read the new template event type.
 
 After import, application contacts and saved/discovered recipients are available
 in the application form's address book and field suggestions. Selection is manual

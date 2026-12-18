@@ -19,7 +19,6 @@ from app import documents, followup_templates, motivation_letters
 from app.letter_files import MAX_LETTER_BYTES, read_upload, sanitize
 from app.models import Application, ApplicationDocument, DocumentType, InvalidationEvent
 from app.sync.crypto import canonical
-from app.sync.drive import DriveTransport
 from app.sync.letter_models import LetterSyncObject, LetterSyncInbox, LetterSyncSource
 from app.sync.models import SyncWorkspace
 from app.sync.personal_domain import _write
@@ -210,7 +209,7 @@ class LetterSync:
                 return
             workspace_id, subject, key = workspace.workspace_id, workspace.subject, self.compact._key(workspace)
         if self.transport is None:
-            self.transport = DriveTransport(self.compact.transport.connection, prefix=PREFIX, protocol='tracker-letters-v1')
+            self.transport = self.compact.transport.scoped(prefix=PREFIX, protocol='tracker-letters-v1')
         if self.transport.identity() != subject:
             raise ValueError('The connected Google account does not match this workspace')
         self._receive(workspace_id, key)

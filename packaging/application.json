@@ -3,5 +3,5 @@
   "bundle_id": "io.github.kesdog.application-tracker",
   "name": "ApplicationTracker",
   "android_package_id": "com.applicationtracker.phone",
-  "android_version_code": 6
+  "android_version_code": 7
 }

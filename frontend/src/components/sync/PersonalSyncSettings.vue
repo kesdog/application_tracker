@@ -6,12 +6,11 @@ import { syncClient, type PersonalConflict, type PersonalSyncStatus } from '../.
 
 defineProps<{ driveReady: boolean }>()
 const emit = defineEmits<{ synced: [] }>()
-const status = ref<PersonalSyncStatus | null>(null), enabled = ref(false), busy = ref(false), error = ref('')
+const status = ref<PersonalSyncStatus | null>(null), busy = ref(false), error = ref('')
 const conflicts = ref<PersonalConflict[]>([]), choices = ref<Record<string, string>>({})
 async function refresh() {
   try {
     status.value = await syncClient.personalStatus()
-    enabled.value = status.value.enabled
     const updated = status.value.conflicts ? await syncClient.personalConflicts() : []
     for (const conflict of updated) {
       const previous = conflicts.value.find(item => item.key === conflict.key)
@@ -27,14 +26,6 @@ async function perform(action: () => Promise<void>) {
   catch (reason) { error.value = reason instanceof Error ? reason.message : t('CV and contact sync could not finish.') }
   finally { await refresh(); busy.value = false }
 }
-function save() { return perform(async () => {
-  status.value = await syncClient.configurePersonal(enabled.value)
-  if (enabled.value) {
-    const result = await syncClient.run()
-    if (result.error) throw new Error(result.error)
-    emit('synced')
-  }
-}) }
 function resolve(conflict: PersonalConflict) { return perform(async () => {
   if (!choices.value[conflict.key]) return
   await syncClient.resolvePersonal(conflict, choices.value[conflict.key]!)
@@ -48,29 +39,25 @@ defineExpose({ refresh })
 
 <template>
   <section class="personal-sync" aria-labelledby="personal-sync-title" :aria-busy="busy">
-    <h4 id="personal-sync-title">{{ t('Encrypted CVs and contacts') }}</h4>
-    <p>{{ t('Sync the General CV, application CVs, saved contacts and discovered recipient suggestions. Filenames and contents are encrypted before upload to Google Drive. Enable this on each device.') }}</p>
+    <h4 id="personal-sync-title">{{ t('Automatic workspace sync') }}</h4>
+    <p>{{ t('Your General CV, application CVs, contacts and follow-up and motivation-letter templates sync automatically across devices connected to your Google account. Files and templates are encrypted in Google app-data storage.') }}</p>
     <p>{{ t('Notes, messages and sign-in credentials stay on their device. Imported recipient suggestions still need review.') }}</p>
     <p>{{ t('Encryption uses your paired workspace key. Google account recovery can restore that key.') }}</p>
-    <form @submit.prevent="save">
-      <label><input v-model="enabled" type="checkbox" :disabled="busy || !driveReady || !status" /> {{ t('Sync CVs and contacts on this device') }}</label>
-      <Button type="submit" :disabled="busy || !driveReady || !status">{{ enabled ? t('Save and sync') : t('Save settings') }}</Button>
-    </form>
     <p v-if="busy" role="status">{{ t('Synchronizing CVs and contacts…') }}</p>
     <template v-if="status">
       <p v-if="status.last_success">{{ t('Last CV/contact sync: {p0}', { p0: new Date(status.last_success).toLocaleString(intlLocale) }) }}</p>
       <p>{{ t('{p0} personal changes waiting to upload · {p1} conflicts', { p0: status.pending_uploads, p1: status.conflicts }) }}</p>
       <p v-if="status.waiting_for_applications">{{ t('Some personal records are waiting for their applications to download.') }}</p>
-      <p v-if="!status.enabled">{{ t('Transfer is paused on this device. Existing encrypted cloud files are kept.') }}</p>
+      <p v-if="!driveReady">{{ t('Connect Google to resume automatic sync. Offline changes remain saved.') }}</p>
       <p v-if="status.error" role="alert">{{ errorText(status.error) }}</p>
     </template>
     <article v-for="conflict in conflicts" :key="conflict.key" class="personal-conflict">
-      <p>{{ t('Different CV or contact versions need review. Your local version has been kept.') }}</p>
+      <p>{{ t('Different file, contact or template versions need review. Your local version has been kept.') }}</p>
       <label>{{ t('Version to keep') }}
         <select v-model="choices[conflict.key]" :disabled="busy">
           <option value="">{{ t('Choose a version') }}</option>
           <option value="local">{{ t('Keep the current version on this device') }}</option>
-          <option v-for="version in conflict.versions" :key="version.head" :value="version.head">{{ version.filename || version.contact_name || t('Contact') }} · {{ version.head.slice(0, 8) }}{{ version.deleted ? ' · ' + t('Removed') : '' }}</option>
+          <option v-for="version in conflict.versions" :key="version.head" :value="version.head">{{ version.filename || version.contact_name || (conflict.key.startsWith('templates:') ? t('Templates') : t('Contact')) }} · {{ version.head.slice(0, 8) }}{{ version.deleted ? ' · ' + t('Removed') : '' }}</option>
         </select>
       </label>
       <pre v-if="conflict.versions.find(version => version.head === choices[conflict.key])?.preview">{{ conflict.versions.find(version => version.head === choices[conflict.key])?.preview }}</pre>

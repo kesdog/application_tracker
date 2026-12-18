@@ -79,7 +79,7 @@ onMounted(() => {
     events = new EventSource('/api/events')
     events.addEventListener('auth.expired', () => browserSession.expire())
     events.onerror = () => { if (props.hosted) void workspaceLogin.check() }
-    for (const topic of ['application.updated', 'application.created', 'interview.updated', 'task.updated', 'followup.updated', 'recipient.updated', 'document.updated']) {
+    for (const topic of ['application.updated', 'application.created', 'interview.updated', 'task.updated', 'followup.updated', 'recipient.updated', 'document.updated', 'documents.updated', 'settings.updated']) {
       events.addEventListener(topic, (event) => window.dispatchEvent(new CustomEvent('tracker:invalidate', { detail: { topic, ...JSON.parse((event as MessageEvent).data) } })))
     }
   }

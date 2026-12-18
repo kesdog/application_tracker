@@ -14,6 +14,7 @@ from app.models import Application, ApplicationDocument, FollowUp, RecipientCand
 from app.sync.crypto import canonical
 from app.sync.extended_projection import extended_projection, general_resume_projection
 from app.sync.schemas import WireModel
+from app.sync.template_sync import TemplateState, capture_templates
 
 CONTACT_FIELDS = ('contact_name', 'contact_email', 'phone_number', 'contact_type')
 RECIPIENT_FIELDS = ('recipient_name', 'recipient_email', 'recipient_source_url')
@@ -24,7 +25,7 @@ CANDIDATE_FIELDS = {'name', 'email', 'emails', 'phone', 'phone_number', 'role', 
     'purpose', 'personal_ownership', 'source_region', 'source_sector', 'source_observations', 'vacancy_evidence',
     'vacancy_responsibility', 'recruitment_instructions_confirmed', 'identity_warning', 'identity_required',
     'extraction_quality', 'cache_stale', 'search_provenance'}
-KINDS = {'application', 'followup', 'recipient_candidate', 'general_resume', 'document'}
+KINDS = {'application', 'followup', 'recipient_candidate', 'general_resume', 'document', 'templates'}
 
 
 class ContactState(WireModel):
@@ -79,7 +80,7 @@ class CVState(WireModel):
         return self
 
 
-STATES = {'application': ContactState, 'recipient_candidate': CandidateState,
+STATES = {'templates': TemplateState, 'application': ContactState, 'recipient_candidate': CandidateState,
           'document': CVState, 'general_resume': CVState, 'followup': RecipientState}
 FIELD_ADAPTERS = {kind: {name: TypeAdapter(field.rebuild_annotation()) for name, field in model.model_fields.items()}
                   for kind, model in STATES.items()}
@@ -111,7 +112,7 @@ def resume_id(workspace_id):
 
 
 def capture(session, data_dir, workspace_id):
-    result = {}
+    result = capture_templates(session, workspace_id)
     active = list(session.scalars(select(Application).where(Application.deleted_at.is_(None))
         .options(load_only(Application.id, *(getattr(Application, field) for field in CONTACT_FIELDS)))))
     ids = {app.id for app in active}

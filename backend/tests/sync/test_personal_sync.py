@@ -48,15 +48,13 @@ def run(*replicas):
         assert result['error'] is None, result
 
 
-def test_personal_data_is_opt_in_and_encrypted_before_drive_upload(replicas):
+def test_personal_data_syncs_automatically_and_is_encrypted_before_drive_upload(replicas):
     left, right, private = pair(replicas)
     entity_id = create_application(left, contact_email='private@example.invalid', contact_name='Private Person',
         description='Do not synchronize these role notes')
     resume(left, 'Private CV contents')
     run(left, right)
-    assert not private.files and not right.personal.status()['enabled']
-    enable(left, right)
-    run(left, right)
+    assert private.files and right.personal.status()['enabled']
     wire = b''.join(value for _, value in private.files.values())
     for secret in (b'private@example.invalid', b'Private Person', b'Private CV', b'Do not synchronize'):
         assert secret not in wire
@@ -66,6 +64,72 @@ def test_personal_data_is_opt_in_and_encrypted_before_drive_upload(replicas):
         assert item.description != 'Do not synchronize these role notes'
     assert general_resume(right.personal.data_dir)['text'] == 'Private CV contents'
     assert right.personal.status()['pending_uploads'] == 0
+
+
+def test_shared_templates_sync_unrendered_and_mobile_editors_render_application_variables(replicas):
+    from app.config import Settings
+    from app import followup_templates, motivation_letters, work
+    from app.models import GeneralSettings
+    left, right, cloud = pair(replicas)
+    app_id = create_application(left, company='Acme')
+    with Session(left.engine) as session:
+        session.add(GeneralSettings(id=1, values={
+            'subject_template': 'Follow-up: {position_name} at {company_name}',
+            'body_template': 'Applied on {date_applied}. Regards, {signature}',
+            'motivation_letter_template': 'Dear {company_name}, I want to be your {position_name}. {signature}',
+            'signature': 'Private Candidate', 'instructions': 'Keep the shared style',
+        }, revision=1))
+        item = FollowUp(application_id=app_id, sequence_number=1, due_at=datetime(2026, 12, 20))
+        session.add(item); session.commit(); followup_id = item.id
+    with Session(right.engine) as session:
+        session.add(GeneralSettings(id=1, values={'notifications_enabled': False}, revision=4))
+        session.commit()
+    run(left, right, left, right)
+    with Session(right.engine) as session:
+        settings = Settings(app_data_dir=right.personal.data_dir, _env_file=None)
+        current = followup_templates.current_settings(session)
+        assert '{company_name}' in current['subject_template']
+        assert '{signature}' in current['motivation_letter_template']
+        assert current['notifications_enabled'] is False
+        assert current['revision'] == 5
+        preview = work.proposed_message(session, app_id, followup_id, settings)
+        assert preview['subject']['text'] == 'Follow-up: Engineer at Acme'
+        assert 'Private Candidate' in preview['body']['text']
+        letter = motivation_letters.context(session, app_id, settings)
+        assert letter['body'] == 'Dear Acme, I want to be your Engineer. Private Candidate'
+        assert session.get(FollowUp, followup_id).approved_revision is None
+    assert b'Private Candidate' not in b''.join(raw for _, raw in cloud.files.values())
+    before = len(cloud.files)
+    with Session(right.engine) as session:
+        record = session.get(GeneralSettings, 1)
+        record.values = {**record.values, 'motivation_letter_template': 'Mobile letter for {company_name}. {signature}'}
+        session.commit()
+    run(right, left, right, left)
+    with Session(left.engine) as session:
+        assert followup_templates.current_settings(session)['motivation_letter_template'].startswith('Mobile letter')
+    assert len(cloud.files) == before + 1
+
+
+def test_competing_templates_keep_local_versions_and_can_be_resolved(replicas):
+    from app import followup_templates
+    from app.models import GeneralSettings
+    left, right, _ = pair(replicas)
+    with Session(left.engine) as session:
+        session.add(GeneralSettings(id=1, values={'signature': 'Initial signature'}, revision=1)); session.commit()
+    run(left, right)
+    for replica, value in ((left, 'Desktop signature'), (right, 'Phone signature')):
+        with Session(replica.engine) as session:
+            record = session.get(GeneralSettings, 1)
+            record.values = {**record.values, 'signature': value}; session.commit()
+    run(left, right, left)
+    with Session(right.engine) as session:
+        assert followup_templates.current_settings(session)['signature'] == 'Phone signature'
+    conflict = next(item for item in right.personal.conflicts() if item['key'].startswith('templates:'))
+    assert {version['preview'].split('\n', 1)[0] for version in conflict['versions']} == {'Signature: Desktop signature', 'Signature: Phone signature'}
+    right.personal.resolve(conflict['key'], conflict['heads'], 'local')
+    run(right, left)
+    with Session(left.engine) as session:
+        assert followup_templates.current_settings(session)['signature'] == 'Phone signature'
 
 
 def test_application_cvs_and_discovered_contacts_arrive_without_transferring_approval(replicas):

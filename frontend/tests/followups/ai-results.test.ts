@@ -86,3 +86,20 @@ it('saves the adjustable review threshold in general settings', async () => {
   expect(api.saveGeneralSettings).toHaveBeenCalledWith(expect.objectContaining({ unsuccessful_review_after: 5, recipient_page_limit: 12 }))
   expect(wrapper.text()).toContain('application stays open')
 })
+
+it('refreshes synced templates automatically while preserving unfinished edits', async () => {
+  const settings = { subject_template: 'Original {company_name}', body_template: 'Message', signature: 'Alex', language: 'English', tone: 'Friendly', instructions: '', revision: 1 } as api.GeneralSettings
+  vi.mocked(api.getGeneralSettings).mockImplementation(async () => ({ ...settings }))
+  vi.mocked(api.getTemplateVariables).mockResolvedValue([])
+  vi.mocked(api.listApplications).mockResolvedValue([])
+  vi.mocked(api.previewTemplate).mockResolvedValue({ subject: { text: 'Hello', missing: [], unknown: [] }, body: { text: 'Message', missing: [], unknown: [] }, variables: {} })
+  const wrapper = mount(FollowUpSettings, { global }); await flushPromises()
+  settings.subject_template = 'Synced {company_name}'; settings.revision++
+  window.dispatchEvent(new CustomEvent('tracker:invalidate', { detail: { topic: 'settings.updated' } })); await flushPromises()
+  expect((wrapper.findAll('textarea')[0]!.element as HTMLTextAreaElement).value).toBe('Synced {company_name}')
+  await wrapper.findAll('textarea')[0]!.setValue('Unfinished local {company_name}')
+  settings.subject_template = 'Later remote template'; settings.revision++
+  window.dispatchEvent(new CustomEvent('tracker:invalidate', { detail: { topic: 'settings.updated' } })); await flushPromises()
+  expect((wrapper.findAll('textarea')[0]!.element as HTMLTextAreaElement).value).toBe('Unfinished local {company_name}')
+  expect(wrapper.text()).toContain('Your unfinished edits are preserved')
+})

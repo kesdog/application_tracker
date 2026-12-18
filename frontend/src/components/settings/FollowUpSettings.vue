@@ -16,12 +16,13 @@ const preview = ref<TemplatePreview | null>(null)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const savedValues = ref(''), remoteChanged = ref(false)
 let previewVersion = 0
 let previewTimer: ReturnType<typeof setTimeout> | undefined
 const unresolved = computed(() => [...new Set([...(preview.value?.subject.missing ?? []), ...(preview.value?.body.missing ?? []), ...(preview.value?.subject.unknown ?? []), ...(preview.value?.body.unknown ?? [])])])
 async function load() {
   busy.value = true; error.value = ''
-  try { [settings.value, variables.value, applications.value] = await Promise.all([getGeneralSettings(), getTemplateVariables(), listApplications()]); await showPreview() }
+  try { [settings.value, variables.value, applications.value] = await Promise.all([getGeneralSettings(), getTemplateVariables(), listApplications()]); savedValues.value = JSON.stringify(settings.value); remoteChanged.value = false; await showPreview() }
   catch (reason) { error.value = reason instanceof Error ? reason.message : t("Unable to load general settings.") }
   finally { busy.value = false }
 }
@@ -34,21 +35,28 @@ async function showPreview() {
 async function save() {
   if (!settings.value) return
   busy.value = true; error.value = ''; notice.value = ''
-  try { settings.value = await saveGeneralSettings(settings.value); notice.value = t("General settings saved. Existing messages keep their saved text."); await showPreview() }
+  try { settings.value = await saveGeneralSettings(settings.value); savedValues.value = JSON.stringify(settings.value); remoteChanged.value = false; notice.value = t("General settings saved. Existing messages keep their saved text."); await showPreview() }
   catch (reason) { error.value = reason instanceof Error ? reason.message : t("Unable to save settings.") }
   finally { busy.value = false }
 }
-onMounted(() => { void load(); window.addEventListener('tracker:language-templates-changed', load) })
+function synchronized(event: Event) {
+  if ((event as CustomEvent).detail?.topic !== 'settings.updated') return
+  // Background sync refreshes clean forms while preserving unfinished edits.
+  if (!busy.value && JSON.stringify(settings.value) === savedValues.value) void load()
+  else remoteChanged.value = true
+}
+onMounted(() => { void load(); window.addEventListener('tracker:language-templates-changed', load); window.addEventListener('tracker:invalidate', synchronized) })
 watch(() => [settings.value?.subject_template, settings.value?.body_template, settings.value?.signature, settings.value?.language, settings.value?.tone, selected.value], () => {
   clearTimeout(previewTimer)
   previewVersion++
   previewTimer = setTimeout(() => void showPreview(), 250)
 })
-onUnmounted(() => { clearTimeout(previewTimer); previewVersion++; window.removeEventListener('tracker:language-templates-changed', load) })
+onUnmounted(() => { clearTimeout(previewTimer); previewVersion++; window.removeEventListener('tracker:language-templates-changed', load); window.removeEventListener('tracker:invalidate', synchronized) })
 </script>
 
 <template>
   <section class="panel" aria-labelledby="general-settings-heading"><h3 id="general-settings-heading">{{ t("Default follow-up message") }}</h3><p>{{ t("Prepare a message as soon as an application is added. Edit the default below, then customize any job separately.") }}</p>
+    <p v-if="remoteChanged" role="status">{{ t('Templates changed on another device. Your unfinished edits are preserved.') }} <Button type="button" severity="secondary" :disabled="busy" @click="load">{{ t('Reload synced templates') }}</Button></p>
     <p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p><p v-if="notice" class="at-message success" role="status">{{ messageText(String((notice) ?? '')) }}</p><p v-if="!settings">{{ t("Loading general settings…") }}</p>
     <form v-if="settings" @submit.prevent="save"><fieldset :disabled="busy"><legend class="sr-only">{{ t("Follow-up defaults") }}</legend>
       <TemplateField v-model="settings.subject_template" :label="t('Default subject template')" :variables="variables" :rows="2" :disabled="busy" />

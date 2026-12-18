@@ -154,6 +154,10 @@ class AndroidGoogleDrive:
                 raise ValueError('Connect Google Drive before syncing.')
             return self.subject
 
+    def scoped(self, *, prefix, protocol):
+        # Native account identity comes from Google consent, not desktop DB rows.
+        return DriveTransport(self, prefix=prefix, protocol=protocol, identity=self.identity)
+
     def api(self, capability, method, path, **kwargs):
         if capability != 'drive' or not path.startswith(('drive/v3/', 'upload/drive/v3/')) or '..' in path:
             raise ValueError('Unsupported Google API request')

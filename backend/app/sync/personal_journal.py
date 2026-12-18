@@ -21,6 +21,10 @@ def validate_event(header, event, workspace_id):
         raise ValueError('Invalid synchronized personal event')
     if kind == 'general_resume' and entity_id != resume_id(workspace_id):
         raise ValueError('Invalid synchronized General CV identity')
+    if kind == 'templates':
+        from app.sync.template_sync import template_id
+        if entity_id != template_id(workspace_id):
+            raise ValueError('Invalid synchronized template identity')
     for field, value in event['changes'].items():
         FIELD_ADAPTERS[kind][field].validate_python(value)
     UUID(entity_id)

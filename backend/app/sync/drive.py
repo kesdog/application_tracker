@@ -12,11 +12,17 @@ ACCOUNT_RECOVERY = 'tracker-account-recovery-v1.json'
 
 
 class DriveTransport:
-    def __init__(self, connection, *, prefix=PREFIX, protocol='tracker-sync-v1'):
+    def __init__(self, connection, *, prefix=PREFIX, protocol='tracker-sync-v1', identity=None):
         self.connection = connection
         self.prefix, self.protocol = prefix, protocol
+        self._identity = identity
+
+    def scoped(self, *, prefix, protocol):
+        return DriveTransport(self.connection, prefix=prefix, protocol=protocol, identity=self.identity)
 
     def identity(self):
+        if self._identity is not None:
+            return self._identity()
         with Session(self.connection.engine) as session:
             account = session.get(ExternalConnection, 1)
             if not account or account.status not in {'CONNECTED', 'PARTIAL'} or SCOPES['drive'] not in account.scopes or not account.subject:

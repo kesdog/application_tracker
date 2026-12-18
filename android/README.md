@@ -50,7 +50,11 @@ redirect used by browser-based desktop sign-in.
 
 The full workspace can optionally synchronize the General CV, application CV
 files, application contacts, saved follow-up recipients and discovered recipient
-candidates. Enable **Encrypted CVs and contacts** on both devices, then run sync.
+candidates. It also synchronizes follow-up and motivation-letter templates with
+their application variables, signature, language, tone and instructions. Sign
+into the same Google account on each device: transfer is automatic, including
+on previously installed devices after this update. No extra CV/template switch
+is needed. The full mobile editors use the synchronized templates.
 Files and contact values use a separate authenticated encrypted channel; older
 compact clients ignore it. Imported candidates remain reviewable suggestions,
 and message approval stays local. See [personal sync](../docs/PERSONAL_SYNC.md)

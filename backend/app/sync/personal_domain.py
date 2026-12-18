@@ -39,6 +39,9 @@ def _preserve_resume(data_dir):
 def apply_state(session, data_dir, kind, entity_id, state):
     """Return False when compact sync has not imported the parent application."""
     state = validate_state(kind, state)
+    if kind == 'templates':
+        from app.sync.template_sync import apply_templates
+        return apply_templates(session, state)
     if kind == 'general_resume':
         _preserve_resume(data_dir)
         if state['deleted']:

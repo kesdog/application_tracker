@@ -112,11 +112,13 @@ def test_ai_connections_select_auth_checks():
 
 
 def test_personal_sync_dependencies_select_cv_contact_and_migration_checks():
-    expected = {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations'}
+    expected = {'sync', 'documents', 'applications', 'auth', 'system', 'followups', 'migrations', 'agent'}
     for module in ('personal', 'personal_models', 'personal_domain', 'personal_projection', 'personal_journal', 'personal_batches'):
         assert runner.select([f'backend/app/sync/{module}.py'], graph={})[0] == expected
     assert runner.select(['backend/app/contact_autofill.py'], graph={})[0] == {'applications', 'sync', 'auth'}
     assert runner.select(['backend/app/resume_storage.py'], graph={})[0] == {'documents', 'sync', 'auth', 'system'}
+    assert runner.select(['backend/app/sync/template_sync.py'], graph={})[0] == expected | {'agent'}
+    assert runner.select(['backend/app/sync/drive.py'], graph={})[0] == {'sync', 'agent', 'auth', 'system'}
 
 
 def test_google_identity_selects_both_logins_and_authorized_provider_consumers():
