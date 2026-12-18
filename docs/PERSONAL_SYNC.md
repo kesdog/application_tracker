@@ -3,7 +3,8 @@
 The full desktop and Android workspace supports an additional, optional data
 channel. In Settings → Connections → device sync, enable **Encrypted CVs and
 contacts** on each device and choose **Save and sync**. The lightweight phone
-client continues to synchronize compact application state only.
+client synchronizes compact application state and motivation letters through a
+separate encrypted channel; see [motivation letters](MOTIVATION_LETTERS.md).
 
 The additional channel includes:
 
@@ -18,7 +19,10 @@ The additional channel includes:
   credentials are not transferred.
 
 Notes, application descriptions, message bodies, provider tokens and local file
-paths are excluded. Application summaries still use the existing compact format.
+paths are excluded from this optional CV/contact channel. The independent letter
+channel carries bounded CV text and job requirements for phone generation, plus
+letter attachments and templates. Original CV files remain opt-in. Application
+summaries still use the existing compact format.
 
 Each personal-data event is compressed and encrypted with AES-256-GCM before
 upload. Its filename, file bytes, contact values, changes and causal parents are

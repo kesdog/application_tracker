@@ -24,11 +24,11 @@ export async function decryptJson(value: { nonce: string; ciphertext: string }, 
 }
 async function digest(raw: Uint8Array) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', raw as BufferSource)), byte => byte.toString(16).padStart(2, '0')).join('') }
 export async function hashJson(value: unknown) { return digest(encoder.encode(canonical(value))) }
-async function transform(raw: Uint8Array, decompress = false): Promise<Uint8Array<ArrayBuffer>> {
+export async function transform(raw: Uint8Array, decompress = false, maxBytes = MAX_PLAINTEXT): Promise<Uint8Array<ArrayBuffer>> {
   const stream = new Blob([raw as BlobPart]).stream().pipeThrough(decompress ? new DecompressionStream('gzip') : new CompressionStream('gzip'))
   const reader = stream.getReader(), parts: Uint8Array[] = []; let size = 0
   try {
-    while (true) { const item = await reader.read(); if (item.done) break; size += item.value.length; requireValue(size <= MAX_PLAINTEXT, 'Decoded sync file exceeds the size limit'); parts.push(item.value) }
+    while (true) { const item = await reader.read(); if (item.done) break; size += item.value.length; requireValue(size <= maxBytes, 'Decoded sync file exceeds the size limit'); parts.push(item.value) }
   } catch (error) { await reader.cancel().catch(() => {}); throw error }
   const result = new Uint8Array(size); let offset = 0; for (const part of parts) { result.set(part, offset); offset += part.length } return result
 }
@@ -69,9 +69,21 @@ export async function wrapKey(raw: Uint8Array, passphrase: string, workspace: st
   return { salt: encode64(salt), iterations, ...await encryptJson({ key: encode64(raw) }, await passphraseKey(passphrase, salt, iterations), 'tracker-phone-vault-v1:' + workspace) }
 }
 export async function unwrapKey(wrapped: WrappedKey, passphrase: string, workspace: string): Promise<CryptoKey> {
+  return (await unwrapKeys(wrapped, passphrase, workspace)).key
+}
+export async function extendedKey(raw: Uint8Array, workspace: string): Promise<CryptoKey> {
+  uuid(workspace)
+  const prefix = encoder.encode('tracker-extended-sync-v2:'), id = Uint8Array.from(workspace.replaceAll('-', '').match(/../g)!, byte => parseInt(byte, 16))
+  const input = new Uint8Array(prefix.length + id.length); input.set(prefix); input.set(id, prefix.length)
+  const hmac = await crypto.subtle.importKey('raw', raw as BufferSource, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return keyFromBytes(new Uint8Array(await crypto.subtle.sign('HMAC', hmac, input)))
+}
+export async function unwrapKeys(wrapped: WrappedKey, passphrase: string, workspace: string): Promise<{ key: CryptoKey; letters: CryptoKey }> {
   try {
     requireValue(wrapped.iterations >= 600_000 && wrapped.iterations <= 2_000_000)
     const value = await decryptJson(wrapped, await passphraseKey(passphrase, decode64(wrapped.salt), wrapped.iterations), 'tracker-phone-vault-v1:' + workspace)
-    return keyFromBytes(decode64(value.key))
+    const raw = decode64(value.key)
+    try { return { key: await keyFromBytes(raw), letters: await extendedKey(raw, workspace) } }
+    finally { raw.fill(0) }
   } catch { throw new Error('Unable to unlock. Check your passphrase; local data was not changed.') }
 }

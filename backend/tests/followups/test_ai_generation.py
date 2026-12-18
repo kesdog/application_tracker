@@ -19,13 +19,13 @@ HEADERS = {'Origin': ORIGIN}
 
 
 @pytest.fixture
-def workspace(tmp_path):
+def workspace(tmp_path, request):
     store = MemorySecrets()
     store.put(REFERENCE, {'host_id': 'fixture', 'active': 'account', 'accounts': {'account': {
         'access_token': 'private-token', 'expires_at': time.time() + 3600, 'scopes': ['chatgpt.tokens.use.direct']}},
         'claude_key': 'private-claude-key'})
     captured = []
-    output = {'subject': 'Suivi développeur', 'body': 'Mon expérience Python correspond au poste.'}
+    output = getattr(request, 'param', None) or {'subject': 'Suivi développeur', 'body': 'Mon expérience Python correspond au poste.'}
     def transport(request):
         if request.method == 'GET':
             if request.url.host == 'api.anthropic.com':
@@ -63,6 +63,26 @@ def upload_library_pdf(client, filename, content, kind='CV'):
                            files={'file': (filename, sample_pdf(content), 'application/pdf')})
     assert response.status_code == 201, response.text
     return response.json()['id']
+
+
+@pytest.mark.parametrize('provider', ['chatgpt', 'claude'])
+@pytest.mark.parametrize('workspace', [{'body': 'Bonjour,\nMon expérience Python correspond au poste.\nAlex'}], indirect=True)
+def test_motivation_letter_provider_returns_a_reviewable_preview(workspace, provider):
+    client, captured, _ = workspace
+    app, _, _ = prepare(client)
+    assert upload_general(client).status_code == 200
+    client.patch(f"/api/applications/{app['id']}", json={'followup_customization': {'language': 'French'}})
+    path = f"/api/applications/{app['id']}/motivation-letter"
+    response = client.post(path + '/generate', headers=HEADERS, json={'provider': provider, 'model': 'model-1'})
+    assert response.status_code == 200, response.text
+    assert response.json()['body'].startswith('Bonjour,') and response.json()['expected_context']
+    sent = captured[-1]
+    content = sent['messages'][0]['content'] if provider == 'claude' else sent['input'][1]['content']
+    evidence = json.loads(content)
+    assert evidence['application_language'] == 'French'
+    assert 'General experience: Python' in content and 'Python and SQL' in content
+    assert 'private-mail-reference' not in content
+    assert client.get(f"/api/applications/{app['id']}/documents").json() == []
 
 
 @pytest.mark.parametrize('provider', ['chatgpt', 'claude'])

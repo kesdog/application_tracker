@@ -1,5 +1,8 @@
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { createRuntime } from './runtime'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import type { PhoneLetterSync } from './core/letterSync'
+import { migrateLocalWorkspace } from './core/migrateLocal'
+import { recoveryKey } from './core/crypto'
+import { createRuntime, type PhoneRuntime } from './runtime'
 import { IndexedReplicaStore, type RecordState } from './core/storage'
 import type { Entity, State } from './core/protocol'
 import type { PairingHandoff } from './core/pairing'
@@ -13,11 +16,15 @@ export interface PhoneWorkspaceOptions { takeHandoff?: () => PairingHandoff | un
 export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
   let incoming = props.takeHandoff?.()
   const scanned = ref(Boolean(incoming)), accountHint = ref(incoming?.email ?? '')
-  const store = new IndexedReplicaStore()
+  let store = new IndexedReplicaStore()
   const clientId = ref(import.meta.env.VITE_PHONE_GOOGLE_CLIENT_ID ?? '')
   let runtime = createRuntime(store, clientId.value), configuredClient = clientId.value
+  let migrationTarget: PhoneRuntime | undefined
+  const letterSync = shallowRef<PhoneLetterSync | null>(null), letterVersion = ref(0)
+  async function syncEngines(manual: boolean) { await runtime.engine.sync(manual); if (runtime.letters) await runtime.letters.sync() }
   const paired = ref(false), unlocked = ref(false), connected = ref(false), email = ref(''), busy = ref(false), syncing = ref(false), ready = ref(false)
   const localOnly = ref(false), localSetup = ref(false)
+  const migrationSetup = ref(false)
   const androidShell = navigator.userAgent.includes('ApplicationTrackerAndroid/1')
   const supported = ref(true)
   const recovery = ref(incoming?.recovery ?? ''), passphrase = ref(''), confirmation = ref(''), error = ref(props.pairingError ?? ''), notice = ref(''), records = ref<RecordState[]>([])
@@ -37,6 +44,9 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
     error.value = status.error ?? ''; syncing.value = runtime.engine.syncing
     if (status.unlocked) records.value = await runtime.engine.records()
     else records.value = []
+    letterSync.value = status.unlocked ? runtime.letters ?? null : null
+    if (status.unlocked && runtime.letters) pending.value = (status.pending ?? 0) + await runtime.letters.pending()
+    letterVersion.value++
     const next: Record<string, State> = {}, checks: Record<string, boolean> = {}
     for (const row of reviews.value) {
       const key = row.id + ':' + row.heads.join(',')
@@ -55,10 +65,12 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
     if (runtime.engine.unlocked) inactivity = setTimeout(lock, 5 * 60_000)
   }
   function lock() {
+    migrationTarget?.engine.lock()
     clearTimeout(debounce); clearTimeout(inactivity); runtime.engine.lock(); runtime.auth.clear()
     unlocked.value = false; connected.value = false; records.value = []; selected.value = null; draft.value = {}; editing.value = false
     resolutions.value = {}; confirmed.value = {}; passphrase.value = ''; confirmation.value = ''; recovery.value = ''; pending.value = null; conflicts.value = null
     scanned.value = false
+    letterSync.value = null
   }
   async function connectIdentity() {
     if (configuredClient !== clientId.value.trim()) { runtime.engine.lock(); runtime.auth.clear(); configuredClient = clientId.value.trim(); runtime = createRuntime(store, configuredClient) }
@@ -68,7 +80,7 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
   }
   function connect() { return perform(async () => {
     await connectIdentity()
-    if (runtime.engine.unlocked) { await runtime.engine.sync(true); await refresh(); notice.value = 'Two-way sync is ready.' }
+    if (runtime.engine.unlocked) { await syncEngines(true); await refresh(); notice.value = 'Two-way sync is ready.' }
   }) }
   async function enroll() {
     try {
@@ -88,7 +100,7 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
       if (passphrase.value !== confirmation.value) throw new Error('The unlock passphrases do not match.')
       if (!connected.value) await connectIdentity()
       await enroll(); scanned.value = false
-      await runtime.engine.sync(true); await refresh(); notice.value = 'Phone connected. Two-way sync is ready.'
+      await syncEngines(true); await refresh(); notice.value = 'Phone connected. Two-way sync is ready.'
     } finally { passphrase.value = ''; confirmation.value = '' }
   }) }
   function createLocal() { return perform(async () => {
@@ -100,6 +112,28 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
       navigator.storage?.persist?.().catch(() => false)
     } finally { passphrase.value = ''; confirmation.value = '' }
   }) }
+  function migrateToGoogle() { return perform(async () => {
+    let targetStore: IndexedReplicaStore | undefined, target: ReturnType<typeof createRuntime> | undefined
+    try {
+      if (editing.value) throw new Error(t('Save or cancel the open record before connecting to Google.'))
+      if (passphrase.value.length < 12 || passphrase.value.length > 1024) throw new Error('Use an unlock passphrase of at least 12 characters')
+      if (passphrase.value !== confirmation.value) throw new Error('The unlock passphrases do not match.')
+      const identity = await runtime.auth.connect()
+      const secret = await recoveryKey(recovery.value, identity.subject), name = 'tracker-phone-cloud-' + secret.workspace; secret.raw.fill(0)
+      targetStore = new IndexedReplicaStore(name)
+      target = createRuntime(targetStore, clientId.value.trim(), runtime.auth)
+      migrationTarget = target
+      const result = await migrateLocalWorkspace(runtime, store, target, targetStore, recovery.value, passphrase.value, identity, clientId.value.trim())
+      const keepUnlocked = runtime.engine.unlocked
+      const originalStore = store
+      runtime.engine.lock(); originalStore.close()
+      if (!keepUnlocked) { target.engine.lock(); target.auth.clear() }
+      store = targetStore; runtime = target; targetStore = undefined; target = undefined
+      localOnly.value = false; migrationSetup.value = false; connected.value = keepUnlocked; email.value = identity.email; accountHint.value = identity.email
+      editing.value = false; selected.value = null; draft.value = {}
+      await refresh(); if (keepUnlocked) activity(); notice.value = t('Connected to Google. {p0} records and {p1} letters copied; the original encrypted local vault is preserved.', { p0: result.records, p1: result.letters })
+    } finally { migrationTarget = undefined; target?.engine.lock(); targetStore?.close(); passphrase.value = ''; confirmation.value = ''; recovery.value = '' }
+  }) }
   function unlock() { return perform(async () => {
     try { await runtime.engine.unlock(passphrase.value); await refresh(); activity(); notice.value = 'Unlocked locally. You can edit offline.' }
     finally { passphrase.value = '' }
@@ -107,7 +141,7 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
   async function sync(manual = true) {
     if (!runtime.engine.unlocked || runtime.engine.syncing) return
     syncing.value = true; error.value = ''
-    try { await runtime.engine.sync(manual); await refresh(); notice.value = 'Sync completed.' }
+    try { await syncEngines(manual); await refresh(); notice.value = 'Sync completed.' }
     catch (reason) { if (runtime.engine.unlocked) { await refresh(); error.value ||= message(reason) } }
     finally { syncing.value = false; if (!runtime.auth.identity()) connected.value = false }
   }
@@ -117,6 +151,7 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
     if (connected.value) void sync(false)
   }
   function saveSoon() { clearTimeout(debounce); if (connected.value) debounce = setTimeout(() => { if (document.visibilityState === 'visible') void sync(false) }, 3000) }
+  async function lettersChanged() { await refresh(); saveSoon() }
   function newRecord() {
     selected.value = null; editing.value = true; reviewed.value = false
     const parent = applications.value[0]?.entityId ?? ''
@@ -162,6 +197,8 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
       supported.value = false; error.value = 'This phone app needs HTTPS, IndexedDB, Web Crypto and gzip streams. Open it in a current Android Chrome or iPhone Safari browser with browser storage enabled.'; return
     }
     try {
+      const active = await store.activeVault()
+      if (active) { store.close(); store = new IndexedReplicaStore(active); runtime = createRuntime(store, clientId.value) }
       const meta = await store.metadata(); if (meta) { recovery.value = ''; scanned.value = false; localOnly.value = !meta.subject; clientId.value = meta.clientId; configuredClient = meta.clientId; email.value = meta.email; accountHint.value = meta.email; runtime = createRuntime(store, meta.clientId) }
       await refresh(); if (props.pairingError) error.value = props.pairingError
       if (androidShell) ready.value = true
@@ -180,6 +217,8 @@ export function usePhoneWorkspace(props: PhoneWorkspaceOptions) {
   })
 
   return {
+    letterSync, letterVersion, lettersChanged,
+    migrationSetup, migrateToGoogle,
     scanned, accountHint, clientId, paired, unlocked, connected, email, localOnly, localSetup, androidShell,
   busy, syncing, ready, supported, recovery, passphrase, confirmation, error, notice,
   pending, conflicts, lastSuccess, selected, entity, draft, editing, reviewed,

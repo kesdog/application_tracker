@@ -26,6 +26,7 @@ from app.dashboard_schemas import DashboardRead
 
 
 PERMISSION_FOR = {
+    'get_motivation_letter_request': 'read', 'save_motivation_letter': 'draft',
     'list_linked_email_reviews': 'read', 'get_linked_email_review': 'read', 'report_linked_email_review': 'edit',
     "search_mail": "read", "get_mail_message": "read",
     "get_recipient_settings": "read", "update_recipient_settings": "edit",
@@ -127,6 +128,18 @@ def _invoke(
     application_id = args.get("application_id")
     actor = {"actor_type": ActorType.AGENT, "actor_reference": "agent-token"}
     topic = None
+
+    if operation in {'get_motivation_letter_request', 'save_motivation_letter'}:
+        from app import motivation_letters
+        from app.document_schemas import DocumentRead
+        if operation == 'get_motivation_letter_request':
+            return motivation_letters.context(session, application_id, settings)
+        data = motivation_letters.LetterInput.model_validate(args['letter'])
+        if not data.expected_context:
+            raise ValueError('expected_context from get_motivation_letter_request is required')
+        item = motivation_letters.save(session, application_id, settings, data, **actor)
+        invalidation.publish(session, 'document.updated', application_id)
+        return DocumentRead.model_validate(item).model_dump(mode='json')
 
     if operation in {'list_linked_email_reviews', 'get_linked_email_review', 'report_linked_email_review'}:
         from app import linked_mail

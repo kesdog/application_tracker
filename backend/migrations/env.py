@@ -4,6 +4,7 @@ from app.config import Settings
 from app.database import create_database
 from app.models import Base
 from app.sync import personal_models  # Register the separately owned sync tables.
+from app.sync import letter_models
 
 
 def run_migrations(connection):

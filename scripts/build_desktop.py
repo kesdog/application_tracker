@@ -56,7 +56,7 @@ def main():
     for source, destination in resources:
         # PyInstaller resolves data relative to the generated spec, not cwd.
         command += ['--add-data', str((ROOT / source).resolve()) + os.pathsep + destination]
-    for package in ['phonenumbers', 'mf2py', 'extruct', 'pyRdfa', 'rdflib', 'webtoolbox', 'ddgs', 'primp']:
+    for package in ['phonenumbers', 'mf2py', 'extruct', 'pyRdfa', 'rdflib', 'webtoolbox', 'ddgs', 'primp', 'reportlab']:
         command += ['--collect-all', package]
     for package in ['pystray', 'uvicorn', 'keyring.backends']:
         command += ['--collect-submodules', package]

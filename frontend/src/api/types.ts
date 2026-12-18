@@ -105,6 +105,7 @@ export interface FollowUpChanges { recipient_email?: string | null; recipient_na
 export interface TemplateVariable { key: string; label: string; group: string; aliases: string[] }
 
 export interface GeneralSettings {
+  motivation_letter_template?: string
   subject_template: string; body_template: string; signature: string; language: string; tone: string; instructions: string
   followup_delay_days: number; max_followup_suggestions: number; timezone: string; reminder_time: string
   notifications_enabled: boolean; quiet_start: string; quiet_end: string; daily_digest: boolean; revision: number

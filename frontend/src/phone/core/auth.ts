@@ -11,9 +11,10 @@ export type TokenRequester = (clientId: string, scopes: readonly string[], optio
 export class GoogleAuthorization implements Authorization {
   private accessToken = ''; private expires = 0; private owner?: Identity; private generation = 0; private identityRequest?: AbortController
   constructor(private readonly clientId: string, private readonly requestToken: TokenRequester = googleToken,
-    private readonly http: typeof fetch = (input, init) => fetch(input, init), private readonly clock = Date.now, private readonly requiredScopes: readonly string[] = [DRIVE_SCOPE], private readonly identityTimeoutMs = 15_000) {}
+    private readonly http: typeof fetch = (input, init) => fetch(input, init), private readonly clock = Date.now, private readonly requiredScopes: readonly string[] = [DRIVE_SCOPE], private readonly identityTimeoutMs = 15_000,
+    private readonly requireClientId = true, private readonly invalidateToken?: (token: string) => void) {}
   async connect(options?: TokenRequestOptions): Promise<Identity> {
-    requireValue(/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(this.clientId), 'Enter the phone Web OAuth public client ID')
+    requireValue(!this.requireClientId || /^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(this.clientId), 'Enter the phone Web OAuth public client ID')
     this.identityRequest?.abort()
     const generation = ++this.generation; this.accessToken = ''; this.owner = undefined; this.expires = 0
     const response = options ? await this.requestToken(this.clientId, this.requiredScopes, options) : await this.requestToken(this.clientId, this.requiredScopes)
@@ -38,7 +39,7 @@ export class GoogleAuthorization implements Authorization {
   identity() { return this.owner && { ...this.owner } }
   token() { if (this.expires <= this.clock()) this.clear(); requireValue(this.accessToken, 'Reconnect Google to sync. Offline edits are saved.'); return this.accessToken }
   clear() { this.generation++; this.identityRequest?.abort(); this.identityRequest = undefined; this.accessToken = ''; this.owner = undefined; this.expires = 0 }
-  invalidate(token: string) { if (token === this.accessToken) this.clear() }
+  invalidate(token: string) { if (token === this.accessToken) { this.invalidateToken?.(token); this.clear() } }
 }
 interface TokenClient { requestAccessToken(options: { prompt: string; login_hint?: string }): void }
 interface OAuthAPI { initTokenClient(options: { client_id: string; scope: string; include_granted_scopes: boolean; callback: (response: TokenResponse) => void; error_callback: () => void }): TokenClient }

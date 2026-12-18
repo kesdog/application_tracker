@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => {
         }
         const html = readFileSync(output + '/phone/index.html', 'utf8')
         for (const match of html.matchAll(/(?:src|href)="(\/assets\/[^\"]+)"/g)) collect(match[1]!.slice(1))
+        for (const name of Object.keys(bundle)) if (/^assets\/pdf\.worker.*\.mjs$/.test(name)) collect(name)
         const list = [...assets].sort()
         // HTML, manifest and worker-only changes must also rotate the shell cache.
         const hash = createHash('sha256').update(html)

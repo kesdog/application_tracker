@@ -74,14 +74,14 @@ def test_uploaded_pdf_docx_and_missing_text_are_reported(client):
     docx = BytesIO()
     with ZipFile(docx, 'w') as archive:
         archive.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>I enjoy teamwork</w:t></w:r></w:p></w:body></w:document>')
-    for name, content, kind in [('resume.pdf', sample_pdf(b'Built data pipelines'), 'CV'), ('letter.docx', docx.getvalue(), 'COVER_LETTER'),
+    for name, content, kind in [('resume.pdf', sample_pdf(b'Built data pipelines'), 'CV'), ('resume-extra.docx', docx.getvalue(), 'CV'),
                                 ('scanned.pdf', sample_pdf(), 'CV'), ('broken.pdf', b'not a pdf', 'CV')]:
         response = client.post(f"/api/applications/{app['id']}/documents", data={'document_type': kind},
                                files={'file': (name, content, 'application/octet-stream')})
         assert response.status_code == 201
     found = {entry['filename']: entry for entry in request(client, url)['tailoring_evidence']['documents']}
     assert 'Built data pipelines' in found['resume.pdf']['text']
-    assert 'I enjoy teamwork' in found['letter.docx']['text']
+    assert 'I enjoy teamwork' in found['resume-extra.docx']['text']
     assert found['scanned.pdf']['status'] == 'no_text'
     assert found['broken.pdf']['status'] == 'unreadable'
 

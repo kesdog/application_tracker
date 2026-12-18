@@ -1,30 +1,32 @@
 /** Local-first replica. Inject storage, transport and clock; no Vue or HTTP dependencies. */
 import { canonical, mergeEvents, requireValue, validateMutation, validateState, type Batch, type Entity, type Mutation, type State } from './protocol'
-import { decode64, encode64, hashJson, keyFromBytes, openEnvelope, recoveryKey, seal, unwrapKey, wrapKey } from './crypto'
+import { decode64, encode64, hashJson, keyFromBytes, openEnvelope, recoveryKey, seal, unwrapKeys, wrapKey, extendedKey } from './crypto'
 import { ProviderError, type RemoteFile, type SyncTransport } from './drive'
 import type { Change, RecordState, ReplicaStore, Workspace } from './storage'
 interface Outbox { id: string; mutation: Mutation; batchId: string | null }
 interface Upload { id: string; payload: Batch; bytes: string; events: string[] }
 export class PhoneSyncEngine {
   private key?: CryptoKey
+  private extended?: CryptoKey
   private queue: Promise<unknown> = Promise.resolve()
   private running = false
   private generation = 0
   constructor(readonly store: ReplicaStore, private readonly transport: SyncTransport, private readonly clock = Date.now,
     private readonly pairingPolling: { sleep?: (ms: number) => Promise<void>; retryDelays?: readonly number[] } = {}) {}
   get unlocked() { return Boolean(this.key) }
+  get letterKey() { requireValue(this.key && this.extended, 'Unlock this device first'); return this.extended }
   get syncing() { return this.running }
   private serial<T>(operation: () => Promise<T>): Promise<T> {
     const pending = this.queue.then(operation); this.queue = pending.catch(() => {}); return pending
   }
   private async metadata() { const value = await this.store.metadata(); requireValue(value && this.key, 'Unlock or pair this device first'); return value }
-  lock() { this.generation++; this.key = undefined; this.store.lock() }
+  lock() { this.generation++; this.key = undefined; this.extended = undefined; this.store.lock() }
   async unlock(passphrase: string) {
     const generation = this.generation
     const meta = await this.store.metadata(); requireValue(meta, 'Pair this device first')
-    const key = await unwrapKey(meta.vault, passphrase, meta.workspace)
+    const { key, letters } = await unwrapKeys(meta.vault, passphrase, meta.workspace)
     requireValue(generation === this.generation, 'Unlock was cancelled because this device was locked')
-    this.key = key; this.store.setKey(key, meta.workspace)
+    this.key = key; this.extended = letters; this.store.setKey(key, meta.workspace)
     await this.serial(() => this.applyDirty())
   }
   async createLocal(passphrase: string) {
@@ -33,12 +35,12 @@ export class PhoneSyncEngine {
       requireValue(!await this.store.metadata(), 'This device already has a workspace')
       const raw = crypto.getRandomValues(new Uint8Array(32)), workspace = crypto.randomUUID()
       try {
-        const key = await keyFromBytes(raw), vault = await wrapKey(raw, passphrase, workspace)
+        const key = await keyFromBytes(raw), letters = await extendedKey(raw, workspace), vault = await wrapKey(raw, passphrase, workspace)
         requireValue(generation === this.generation, 'Setup was cancelled because this device was locked')
         // An empty subject marks an independent local vault; it must never upload as an account workspace.
         const meta: Workspace = { version: 0, workspace, device: crypto.randomUUID(), nextSequence: 1, subject: '', email: '', clientId: '', vault, cursor: null, lastSuccess: null, retryAt: 0, failures: 0, error: null }
         this.store.setKey(key, workspace)
-        try { await this.store.commit(undefined, meta, []); this.key = key } catch (error) { this.lock(); throw error }
+        try { await this.store.commit(undefined, meta, []); this.key = key; this.extended = letters } catch (error) { this.lock(); throw error }
       } finally { raw.fill(0) }
     })
   }
@@ -64,12 +66,12 @@ export class PhoneSyncEngine {
         if (found) break
       }
       requireValue(found, 'No authenticated sync data found. Run Sync now on desktop first.')
-      const vault = await wrapKey(secret.raw, passphrase, secret.workspace); secret.raw.fill(0)
+      const vault = await wrapKey(secret.raw, passphrase, secret.workspace), letters = await extendedKey(secret.raw, secret.workspace); secret.raw.fill(0)
       requireValue(generation === this.generation && this.transport.identity() === identity.subject, 'Pairing was cancelled because this device was locked or the Google account changed')
       const meta: Workspace = { version: 0, workspace: secret.workspace, device: crypto.randomUUID(), nextSequence: 1, subject: identity.subject, email: identity.email,
         clientId, vault, cursor: null, lastSuccess: null, retryAt: 0, failures: 0, error: null }
       this.store.setKey(secret.key, meta.workspace)
-      try { await this.store.commit(undefined, meta, []); this.key = secret.key } catch (error) { this.lock(); throw error }
+      try { await this.store.commit(undefined, meta, []); this.key = secret.key; this.extended = letters } catch (error) { this.lock(); throw error }
     })
   }
   async records() { await this.metadata(); return this.store.all<RecordState>('records') }

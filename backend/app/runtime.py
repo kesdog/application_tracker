@@ -31,6 +31,7 @@ def create_lifespan(
     google_transport=None,
     google_verifier=None,
     sync_transport=None,
+    letter_transport=None,
     sync_store=None,
     sync_background: bool = True,
     sync_ready=None,
@@ -77,6 +78,10 @@ def create_lifespan(
             application.state.sync = SyncEngine(engine, sync_transport or DriveTransport(google), sync_store or google.store)
             from app.sync.personal import PersonalSync
             application.state.sync.personal = PersonalSync(application.state.sync, settings.app_data_dir)
+            from app.sync.letter_sync import LetterSync
+            # A custom compact transport does not implicitly opt into another network channel.
+            if sync_transport is None or letter_transport is not None:
+                application.state.sync.letters = LetterSync(application.state.sync, settings.app_data_dir, transport=letter_transport)
             application.state.sync_probe = LiveSyncProbe(DriveTransport(google), lambda: settings.google_client_id)
             if sync_background:
                 sync_worker = SyncWorker(application.state.sync, ready=sync_ready, idle_poll=sync_idle_poll)

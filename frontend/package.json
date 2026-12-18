@@ -1,6 +1,6 @@
 {
   "name": "application-tracker-ui",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.19.0",
@@ -17,6 +17,8 @@
   },
   "dependencies": {
     "@primeuix/themes": "3.0.1",
+    "jspdf": "^4.2.1",
+    "pdfjs-dist": "^6.5.438",
     "primeicons": "7.0.0",
     "primevue": "5.0.2",
     "qrcode": "^1.5.4",

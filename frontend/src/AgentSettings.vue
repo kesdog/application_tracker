@@ -47,7 +47,7 @@ const labels: { key: keyof AgentPermissions; label: string; help: string }[] = [
   { key: 'read', get label() { return t("Read") }, get help() { return t("View applications, activity, and upcoming work.") } },
   { key: 'create', get label() { return t("Create") }, get help() { return t("Create applications.") } },
   { key: 'edit', get label() { return t("Edit") }, get help() { return t("Change application details and status.") } },
-  { key: 'draft', get label() { return t("Draft") }, get help() { return t("Create notes and follow-ups, and record a follow-up as sent.") } },
+  { key: 'draft', get label() { return t("Draft") }, get help() { return t("Create notes, follow-ups and motivation letters, and record a follow-up as sent.") } },
   { key: 'tasks', get label() { return t("Tasks") }, get help() { return t("Create and complete tasks.") } },
   { key: 'interviews', get label() { return t("Interviews") }, get help() { return t("Schedule and update interviews.") } },
 ]

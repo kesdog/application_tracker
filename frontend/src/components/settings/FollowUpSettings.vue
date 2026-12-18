@@ -67,6 +67,11 @@ onUnmounted(() => { clearTimeout(previewTimer); previewVersion++; window.removeE
       <details><summary>{{ t("Message preview") }}</summary><div class="preview"><div class="actions"><label>{{ t("Preview with") }}<select v-model="selected" @change="showPreview"><option value="">{{ t("Sample application") }}</option><option v-for="app in applications" :key="app.id" :value="app.id">{{ app.company }} · {{ app.job_title }}</option></select></label></div><template v-if="preview"><strong>{{ preview.subject.text }}</strong><pre>{{ preview.body.text }}</pre><p v-if="unresolved.length" class="at-message warning">{{ t("Fill or remove these variables on the individual message before marking ready:") }} {{ unresolved.map(v => '{' + v + '}').join(', ') }}</p></template></div>
       </details>
     </fieldset></form>
+    <details v-if="settings"><summary>{{ t('Motivation letter template') }}</summary>
+      <p>{{ t('A reusable starting point for optional application letters and agents. Leave empty to use the built-in template. Save general settings after editing.') }}</p>
+      <TemplateField :model-value="settings.motivation_letter_template ?? ''" :label="t('Shared motivation letter template')" :variables="variables" :rows="10" :disabled="busy" @update:model-value="settings.motivation_letter_template = $event" />
+      <Button type="button" :disabled="busy" @click="save">{{ t('Save general settings') }}</Button>
+    </details>
     <details @toggle="resumeOpen = ($event.target as HTMLDetailsElement).open"><summary>{{ t('General CV') }}</summary><GeneralResume v-if="resumeOpen" /></details>
   </section>
 </template>

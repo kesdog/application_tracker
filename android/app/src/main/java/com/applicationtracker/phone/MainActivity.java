@@ -2,6 +2,7 @@ package com.applicationtracker.phone;
 
 import android.app.Activity;
 import android.content.res.Configuration;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.WebResourceRequest;
@@ -20,6 +21,7 @@ import java.io.ByteArrayInputStream;
 public final class MainActivity extends Activity {
     private WebView view;
     private PhoneUpdates updates;
+    private PhoneServices services;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -39,17 +41,23 @@ public final class MainActivity extends Activity {
         view.getSettings().setDomStorageEnabled(true);
         view.getSettings().setUseWideViewPort(true);
         view.getSettings().setAllowFileAccess(false);
-        view.getSettings().setAllowContentAccess(false);
+        view.getSettings().setAllowContentAccess(true); // Only system-picked content URIs; file:// stays disabled.
         view.getSettings().setUserAgentString(view.getSettings().getUserAgentString() + " ApplicationTrackerAndroid/1");
         view.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView webView, WebResourceRequest request) {
                 WebResourceResponse response = loader.shouldInterceptRequest(request.getUrl());
+                if (response != null && request.getUrl().getPath() != null && request.getUrl().getPath().endsWith(".mjs")) response.setMimeType("text/javascript");
+                String host = request.getUrl().getHost();
+                if (response == null && "https".equals(request.getUrl().getScheme()) &&
+                    ("www.googleapis.com".equals(host) || "openidconnect.googleapis.com".equals(host))) return null;
                 // Never fall back to the network for missing bundled files.
                 return response != null ? response : new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
             }
             @Override public boolean shouldOverrideUrlLoading(WebView webView, WebResourceRequest request) { return true; }
         });
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            services = new PhoneServices(this); view.setWebChromeClient(services);
+            WebViewCompat.addWebMessageListener(view, "trackerPhoneNative", java.util.Collections.singleton("https://appassets.androidplatform.net"), services);
             updates = new PhoneUpdates(this);
             WebViewCompat.addWebMessageListener(view, "trackerPhoneUpdates", java.util.Collections.singleton("https://appassets.androidplatform.net"), updates);
             updates.start();
@@ -67,5 +75,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onResume() { super.onResume(); if (updates != null) updates.resume(); }
-    @Override protected void onDestroy() { if (updates != null) updates.close(); if (view != null) view.destroy(); super.onDestroy(); }
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (services != null && services.result(requestCode, resultCode, data)) return;
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+    @Override protected void onDestroy() { if (services != null) services.close(); if (updates != null) updates.close(); if (view != null) view.destroy(); super.onDestroy(); }
 }

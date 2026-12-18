@@ -9,7 +9,7 @@ export interface RecordState {
   id: string; entity: Entity; entityId: string; state: State; appliedHeads: string[]; heads: string[]
   reason: string | null; base: State; variants: MergeResult['variants']; candidate: State
 }
-export const STORES = ['events', 'records', 'outbox', 'batches', 'inbox', 'receipts', 'sequences'] as const
+export const STORES = ['events', 'records', 'outbox', 'batches', 'inbox', 'receipts', 'sequences', 'letters', 'letterOutbox', 'letterInbox', 'letterContexts', 'letterPreferences'] as const
 export type StoreName = typeof STORES[number]
 export interface Change { store: StoreName; id: string; value?: any; record?: string; parent?: string; pending?: number }
 export interface ReplicaStore {
@@ -32,13 +32,15 @@ export class IndexedReplicaStore implements ReplicaStore {
   private db() {
     requireValue(this.factory, 'This browser cannot use persistent IndexedDB storage. Use a supported browser outside private mode.')
     return this.connection ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = this.factory.open(this.name, 1)
+      const request = this.factory.open(this.name, 2)
       request.onupgradeneeded = () => {
-        request.result.createObjectStore('meta')
+        if (!request.result.objectStoreNames.contains('meta')) request.result.createObjectStore('meta')
         for (const name of STORES) {
+          if (request.result.objectStoreNames.contains(name)) continue
           const store = request.result.createObjectStore(name, { keyPath: 'id' })
           if (name === 'events') store.createIndex('record', 'record')
           if (name === 'records') { store.createIndex('parent', 'parent'); store.createIndex('pending', 'pending') }
+          if (name === 'letters') store.createIndex('parent', 'parent')
         }
       }
       request.onsuccess = () => { const db = request.result; db.onversionchange = () => { db.close(); this.lock(); this.connection = undefined }; resolve(db) }
@@ -49,6 +51,17 @@ export class IndexedReplicaStore implements ReplicaStore {
   async metadata(): Promise<Workspace | undefined> {
     const db = await this.db()
     return new Promise((resolve, reject) => { const request = db.transaction('meta').objectStore('meta').get('workspace'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+  }
+  async activeVault(): Promise<string | undefined> {
+    const db = await this.db()
+    return new Promise((resolve, reject) => { const request = db.transaction('meta').objectStore('meta').get('active-vault'); request.onsuccess = () => {
+      const name = request.result; resolve(typeof name === 'string' && /^tracker-phone-cloud-[0-9a-f-]{36}$/.test(name) ? name : undefined)
+    }; request.onerror = () => reject(request.error) })
+  }
+  async activateVault(name: string) {
+    requireValue(/^tracker-phone-cloud-[0-9a-f-]{36}$/.test(name))
+    const db = await this.db()
+    await new Promise<void>((resolve, reject) => { const transaction = db.transaction('meta', 'readwrite'); transaction.objectStore('meta').put(name, 'active-vault'); transaction.oncomplete = () => resolve(); transaction.onabort = () => reject(new Error('The Google workspace could not be activated. The original local vault is preserved.')) })
   }
   private async decode<T>(rows: Row[], store: StoreName): Promise<T[]> {
     const key = this.key, generation = this.generation; requireValue(key, 'Unlock this device first')

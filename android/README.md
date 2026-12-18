@@ -29,10 +29,17 @@ version. One app Update action downloads and opens the Android installer; Androi
 still requires its own permission/install confirmation. Updating preserves app
 data. Preview APKs do not consume production feeds.
 
-The current phone shell supports a local encrypted workspace. Native Google OAuth
-and desktop-sync migration are not implemented. CI/emulator checks are supporting
-evidence; physical-device installation, upgrades and suspension remain acceptance
-checks before relying on valuable records.
+The phone shell supports an encrypted local workspace and native Google consent
+for a paired desktop workspace. Motivation letters support offline PDF/TXT upload,
+editing and export, plus direct OpenAI/Claude generation using a phone-local API
+key. Letters, shared templates and bounded CV/job evidence sync encrypted through
+the user's Google Drive appDataFolder; provider credentials never sync. See
+[motivation letters](../docs/MOTIVATION_LETTERS.md) for pairing, storage scope and
+Android OAuth package/SHA-1 registration in the desktop Google Cloud project.
+Existing local-only workspaces can be explicitly copied into a separate paired
+vault; the original encrypted copy is retained and activation waits for successful
+sync. CI/emulator checks are supporting evidence; live Google consent, Drive
+sync, physical-device installation, upgrades and suspension remain acceptance checks.
 
 ## Full workspace investigation
 

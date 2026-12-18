@@ -6,7 +6,7 @@ import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_ASSET = re.compile(r'assets/[A-Za-z0-9_.-]+\.(?:js|css|woff2?|ttf|svg|png|jpe?g|webp|ico)')
+PUBLIC_ASSET = re.compile(r'assets/[A-Za-z0-9_.-]+\.(?:m?js|css|woff2?|ttf|svg|png|jpe?g|webp|ico)')
 HEADERS = '''/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer

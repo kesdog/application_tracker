@@ -4,6 +4,7 @@ import hashlib
 import base64
 import json
 import os
+import re
 from io import BytesIO
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
@@ -26,6 +27,7 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 def _clean_filename(value: str | None) -> str:
     filename = Path((value or "").replace("\\", "/")).name.strip()
+    filename = re.sub(r'[\x00-\x1f\x7f<>:"|?*]', '_', filename).rstrip('. ')
     if not filename or filename in {".", ".."}:
         raise InvalidApplication("Provide a document filename")
     if len(filename) > 500:
@@ -61,6 +63,10 @@ def create_document(
         raise InvalidApplication("Provide either one uploaded file or one external/local reference")
 
     display_name = _clean_filename(upload.filename if has_upload else filename)
+    if has_upload and document_type == DocumentType.COVER_LETTER:
+        from app.letter_files import MAX_LETTER_BYTES, sanitize
+        raw = sanitize(upload.file.read(MAX_LETTER_BYTES + 1), display_name)
+        upload = UploadFile(filename=display_name, file=BytesIO(raw))
     stored_path: Path | None = None
     if has_upload:
         directory = (data_dir / "documents" / application_id).resolve()
@@ -131,7 +137,7 @@ def uploaded_path(session: Session, application_id: str, document_id: str, data_
     return path, document.filename
 
 
-def tailoring_evidence(session: Session, application_id: str, data_dir: Path) -> list[dict]:
+def tailoring_evidence(session: Session, application_id: str, data_dir: Path, *, document_types: set[DocumentType] | None = None) -> list[dict]:
     """Read bounded text from this application's uploaded CVs and letters on request.
 
     Linked references are deliberately not fetched: they may be private, local paths,
@@ -139,6 +145,8 @@ def tailoring_evidence(session: Session, application_id: str, data_dir: Path) ->
     """
     evidence = []
     rows = list_documents(session, application_id)
+    if document_types is not None:
+        rows = [row for row in rows if row.type in document_types]
     selected = rows[:6]
     # Do not let many versions of one document hide the only other type.
     for kind in DocumentType:
@@ -210,6 +218,9 @@ def add_library_document(session: Session, document_type: DocumentType, upload: 
     raw = upload.file.read(MAX_UPLOAD_BYTES + 1)
     if not raw or len(raw) > MAX_UPLOAD_BYTES:
         raise InvalidApplication('The document must be non-empty and no larger than 20 MiB.')
+    if document_type == DocumentType.COVER_LETTER:
+        from app.letter_files import sanitize
+        raw = sanitize(raw, filename)
     evidence = extract_evidence(raw, filename)
     if evidence['status'] == 'unreadable':
         raise InvalidApplication('This file could not be read. Check the format and upload it again.')

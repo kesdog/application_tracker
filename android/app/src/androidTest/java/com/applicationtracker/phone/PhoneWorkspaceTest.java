@@ -79,8 +79,12 @@ public class PhoneWorkspaceTest {
         assertEquals("true", evaluate("Array.from(document.querySelectorAll('input')).some(i => i.value === 'Synthetic Android employer')"));
         assertSafeViewport();
         click("Save on this phone"); waitFor("document.body.textContent.includes('Synthetic Android employer')");
+        waitFor("!!document.querySelector('textarea[aria-label=\"Motivation letter\"]')");
+        evaluate("const letter=document.querySelector('textarea[aria-label=\"Motivation letter\"]');letter.value='Synthetic private Android letter';letter.dispatchEvent(new Event('input',{bubbles:true}));");
+        click("Attach as TXT"); waitFor("document.body.textContent.includes('motivation-letter.txt')");
         activity.getScenario().recreate(); waitFor("document.body.textContent.includes('Unlock offline')"); passphrase(); click("Unlock this phone");
         waitFor("document.body.textContent.includes('Synthetic Android employer')");
+        waitFor("document.body.textContent.includes('motivation-letter.txt')");
         assertEquals("true", evaluate("!document.body.textContent.includes('Connect Google for sync')"));
     }
 }

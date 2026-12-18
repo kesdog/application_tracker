@@ -4,13 +4,15 @@ import { t, messageText, errorText } from './i18n'
 import Select from 'primevue/select'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
-import { onMounted, reactive, ref } from 'vue'
+import MotivationLetterEditor from './MotivationLetterEditor.vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createDocument, documentContentUrl, listDocuments, type ApplicationDocument, type DocumentType } from './api'
 
 const props = defineProps<{ applicationId: string }>()
 const emit = defineEmits<{ changed: [] }>()
 const documents = ref<ApplicationDocument[]>([])
 const loading = ref(true)
+const letterOpen = ref(false)
 const saving = ref(false)
 const error = ref('')
 const success = ref('')
@@ -71,7 +73,12 @@ async function submit() {
   } finally { saving.value = false }
 }
 
-onMounted(load)
+function invalidated(event: Event) {
+  const detail = (event as CustomEvent).detail
+  if (detail.topic === 'document.updated' && detail.application_id === props.applicationId) void load()
+}
+onMounted(() => { void load(); window.addEventListener('tracker:invalidate', invalidated) })
+onUnmounted(() => window.removeEventListener('tracker:invalidate', invalidated))
 </script>
 
 <template>
@@ -82,7 +89,7 @@ onMounted(load)
       <fieldset :disabled="saving">
         <div class="grid">
           <label>{{ t("Document type") }}<Select class="at-form-control" :aria-label="t('Document type')" v-model="form.document_type" :disabled="saving" :options="[{ value: 'CV', label: 'CV' }, { value: 'COVER_LETTER', get label() { return t('Cover letter') } }]" option-label="label" option-value="value" option-disabled="disabled" /></label>
-          <label>{{ t("Upload file") }}<input ref="fileInput" type="file" @change="chooseFile" /></label>
+          <label>{{ t("Upload file") }}<input ref="fileInput" type="file" :accept="form.document_type === 'COVER_LETTER' ? '.pdf,.txt' : undefined" @change="chooseFile" /></label>
         </div>
         <div class="reference-fields">
           <p class="hint"><i class="pi pi-link" aria-hidden="true" /> {{ t('Or save a reference to a document elsewhere.') }}</p>
@@ -92,9 +99,11 @@ onMounted(load)
           </div>
         </div>
       </fieldset>
+      <p v-if="form.document_type === 'COVER_LETTER'" class="hint">{{ t('Motivation letters: PDF or UTF-8 TXT, up to 2 MiB. PDFs need readable text and are rebuilt without active content or the original layout. Image-only PDFs are not supported.') }}</p>
       <Button class="primary" type="submit" icon="pi pi-paperclip" :disabled="saving" :loading="saving" :label="saving ? t('Attaching…') : t('Attach document')" />
     </form>
     </details>
+    <details @toggle="letterOpen ||= ($event.target as HTMLDetailsElement).open"><summary>{{ t('Create a motivation letter (optional)') }}</summary><MotivationLetterEditor v-if="letterOpen" :application-id="applicationId" :documents="documents" @changed="load(); emit('changed')" /></details>
     <p v-if="error" class="at-message error" role="alert">{{ errorText(String((error) ?? '')) }}</p><p v-if="success" class="at-message success" role="status">{{ success }}</p>
     <p v-if="loading && !documents.length" class="empty" role="status">{{ t("Loading documents…") }}</p>
     <div v-else-if="!documents.length && !error" class="empty"><i class="pi pi-folder-open" aria-hidden="true" /><p>{{ t('No documents attached to this application yet.') }}</p></div>

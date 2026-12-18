@@ -29,7 +29,7 @@ class SyncWorker:
         if pending != self.last_pending:
             self.last_pending, self.changed_at = pending, now
         personal = getattr(self.sync, 'personal', None)
-        interval = min(30, self.idle_poll) if personal and personal.status()['enabled'] else self.idle_poll
+        interval = min(30, self.idle_poll) if getattr(self.sync, 'letters', None) or (personal and personal.status()['enabled']) else self.idle_poll
         return (pending > 0 and now - self.changed_at >= 3) or now - self.last_poll >= (min(120, interval) if pending else interval)
 
     async def run(self):

@@ -36,6 +36,7 @@ class SyncEngine:
         self.failure_kind = None
         self.failure_type = None
         self.personal = None
+        self.letters = None
 
     def status(self):
         with Session(self.engine) as session:
@@ -516,6 +517,8 @@ class SyncEngine:
                     if snapshot:
                         snapshot.uploaded = True
                     session.commit()
+            if self.letters is not None:
+                self.letters.run()
             if self.personal is not None:
                 self.personal.run()
             with Session(self.engine) as session:

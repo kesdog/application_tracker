@@ -86,13 +86,13 @@ onMounted(load)
         <Button type="button" size="small" icon="pi pi-plus" :label="t('Add a file')" :aria-expanded="addingFile" aria-controls="library-upload" :disabled="busy" @click="addingFile = !addingFile" />
       </div>
       <form v-show="addingFile" id="library-upload" class="upload-panel" @submit.prevent="upload">
-          <p class="hint" id="upload-formats">{{ t('PDF, DOCX, UTF-8 text or Markdown. Maximum 20 MiB per file.') }}</p>
+          <p class="hint" id="upload-formats">{{ kind === 'COVER_LETTER' ? t('Motivation letters: PDF or UTF-8 TXT, up to 2 MiB. PDFs need readable text and are rebuilt without active content or the original layout. Image-only PDFs are not supported.') : t('PDF, DOCX, UTF-8 text or Markdown. Maximum 20 MiB per file.') }}</p>
           <div class="upload-fields">
             <label>{{ t('Document type') }}
               <select v-model="kind" :disabled="busy || loading"><option value="CV">{{ t('Resume or CV') }}</option><option value="COVER_LETTER">{{ t('Motivation letter') }}</option></select>
             </label>
             <label>{{ t('Upload file') }}
-              <input ref="input" type="file" accept=".pdf,.docx,.txt,.md" aria-describedby="upload-formats" :disabled="busy || loading" @change="chooseFile" />
+              <input ref="input" type="file" :accept="kind === 'COVER_LETTER' ? '.pdf,.txt' : '.pdf,.docx,.txt,.md'" aria-describedby="upload-formats" :disabled="busy || loading" @change="chooseFile" />
             </label>
             <Button type="submit" icon="pi pi-upload" :loading="busy && !pendingRemoval" :disabled="busy || loading || loadFailed || !file" :label="t('Upload document')" />
           </div>

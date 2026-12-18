@@ -102,6 +102,7 @@ class Customization(BaseModel):
 
 class GeneralSettingsInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    motivation_letter_template: str = Field(default='', max_length=30000)
     subject_template: str = Field(default=DEFAULT_SUBJECT, min_length=1, max_length=3000)
     body_template: str = Field(default=DEFAULT_BODY, min_length=1, max_length=50000)
     signature: str = Field(default="", max_length=3000)
@@ -182,7 +183,9 @@ def save_settings(session: Session, data: GeneralSettingsInput, settings: Settin
     if data.expected_revision is not None and data.expected_revision != record.revision:
         raise RevisionConflict("Settings changed in another session. Reload before saving.")
     values = data.model_dump(exclude={"expected_revision"})
-    for name in ("subject_template", "body_template"):
+    if 'motivation_letter_template' not in data.model_fields_set:
+        values['motivation_letter_template'] = record.values.get('motivation_letter_template', '')
+    for name in ("subject_template", "body_template", "motivation_letter_template"):
         values[name] = normalize(values[name])
         unknown = [m[1] for m in TAG.finditer(values[name]) if m[1] not in {v["key"] for v in variables()}]
         if unknown:

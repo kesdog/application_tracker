@@ -71,7 +71,7 @@ onUnmounted(() => window.removeEventListener('tracker:android-sync-changed', syn
     <p v-if="busy" class="sync-progress" role="status" aria-live="polite"><span class="sync-spinner" aria-hidden="true" />{{ t(progress) }}</p>
     <PhonePairingLink v-if="!isAndroidWorkspace()" :drive-ready="driveReady" :account-email="accountEmail" @prepared="status = $event" />
     <details><summary>{{ t('About encrypted sync') }}</summary>
-      <p>{{ t('Application summaries, tasks, interviews and follow-up state synchronize as encrypted compact records. CVs and contacts synchronize only when enabled below. Notes, message content and credentials stay local.') }}</p>
+      <p>{{ t('Application summaries, tasks, interviews and follow-up state synchronize as encrypted compact records. Motivation letters and their generation evidence use a separate encrypted channel. CV files and contacts synchronize only when enabled below. Notes, follow-up message bodies and credentials stay local.') }}</p>
       <p>{{ t('Uploaded changes reach another device when it checks Drive. Pair the independent phone app using your saved recovery export. Compact sync does not replace portable backups; journal deletion is disabled.') }}</p>
       <p v-if="!isAndroidWorkspace()"><a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></p>
     </details>

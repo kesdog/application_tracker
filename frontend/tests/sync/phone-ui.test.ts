@@ -17,6 +17,7 @@ beforeEach(() => {
   vi.clearAllMocks(); model.paired = true; model.unlocked = false; model.rows = []; model.connected = false
   vi.stubGlobal('isSecureContext', true); vi.stubGlobal('indexedDB', {})
   vi.spyOn(IndexedReplicaStore.prototype, 'metadata').mockResolvedValue({ clientId: 'phone.apps.googleusercontent.com', subject: fixture.crypto.subject, email: 'synthetic@example.invalid' } as any)
+  vi.spyOn(IndexedReplicaStore.prototype, 'activeVault').mockResolvedValue(undefined)
   vi.spyOn(IndexedReplicaStore.prototype, 'close').mockImplementation(() => {})
   model.engine.status.mockImplementation(async () => ({ paired: model.paired, unlocked: model.unlocked, pending: model.unlocked ? 0 : null, conflicts: model.rows.filter(row => row.reason).length, error: null, lastSuccess: null }))
   model.engine.records.mockImplementation(async () => model.rows)
@@ -47,7 +48,7 @@ it('creates a local workspace without connecting Google and explains its limitat
   await form.trigger('submit'); await flushPromises()
   expect(model.engine.createLocal).toHaveBeenCalledWith('only a synthetic passphrase')
   expect(model.auth.connect).not.toHaveBeenCalled()
-  expect(wrapper.text()).toContain('Desktop sync and migration are not available yet')
+  expect(wrapper.text()).toContain('Connect this workspace to Google')
   expect(wrapper.text()).not.toContain('Connect and sync')
 })
 

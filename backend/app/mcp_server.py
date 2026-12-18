@@ -27,6 +27,7 @@ from app.interview_schemas import InterviewCreate, InterviewUpdate
 from app.work_schemas import FollowUpCreate, FollowUpUpdate, NoteCreate, NoteUpdate, TaskCreate, TaskUpdate
 from app.followup_ai import FollowUpResult
 from app.recipient_investigations import Finding
+from app.motivation_letters import LetterInput
 
 
 _request_token: ContextVar[str | None] = ContextVar("mcp_request_token", default=None)
@@ -297,6 +298,16 @@ def create_mcp_server(settings: Settings | None = None, token: str | None = None
     def get_followup_request(application_id: str, followup_id: str, library_document_ids: list[str] | None = None) -> dict:
         """Get prepared text, variables and global/job/message customization. Use shared tracker mailbox tools when connected; do not send or approve."""
         return call("get_followup_request", {"application_id": application_id, "followup_id": followup_id, "library_document_ids": library_document_ids or []})
+
+    @server.tool()
+    def get_motivation_letter_request(application_id: str) -> dict:
+        """Read the shared letter template, CV evidence, requirements and stale-context token. Adapt only supported facts; never send or submit."""
+        return call('get_motivation_letter_request', {'application_id': application_id})
+
+    @server.tool()
+    def save_motivation_letter(application_id: str, letter: LetterInput, idempotency_key: str | None = None) -> dict:
+        """Attach a reviewable TXT/PDF motivation letter with expected_context from a fresh letter request. Preserves previous attachments; never sends."""
+        return call('save_motivation_letter', {'application_id': application_id, 'letter': _input(letter), 'idempotency_key': idempotency_key})
 
     @server.tool()
     def list_library_documents() -> dict:

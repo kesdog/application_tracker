@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.17.0 — Motivation letters and encrypted phone sync
+
+- Add optional motivation-letter templates, a variable editor, reviewed AI generation, versioned PDF/TXT attachments and REST/MCP agent support.
+- Add independent phone letter editing, PDF/TXT import/export, local provider settings and an encrypted letter/evidence channel in Google Drive app data.
+- Preserve existing local phone vaults while explicitly migrating records and letters to a paired Google workspace; keep provider credentials on the device.
+- Extend Android native Google, file-picker and provider request services, with refreshed preview APKs at Android version code 6.
 - Add opt-in encrypted sync for the General CV, application CV files, saved contacts/recipients and discovered recipient candidates, with review for concurrent changes and device-local approval.
 - Make imported contacts available as selectable form autofill suggestions and imported CVs available to the existing follow-up evidence/tailoring workflow.
 - Start desktop Google/ChatGPT authorization in the system default browser with browser-bound callbacks, and route Android web sign-in links to the default browser. Android Drive consent continues to use Google's native authorization screen.

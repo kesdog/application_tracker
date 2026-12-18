@@ -47,6 +47,8 @@ it('localizes known, parameterized, network and unknown errors and native valida
   expect(errorText('Incorrect workspace password')).toBe("Mot de passe de l'espace incorrect")
   expect(messageText('Delete Engineer at Example? This action cannot be undone.')).toContain('Engineer chez Example')
   expect(errorText('Unexpected external provider response')).toBe('Impossible de terminer cette action. Réessayez.')
+  expect(errorText('This PDF font does not support some characters. Save as text instead.')).toContain('TXT')
+  expect(errorText('Fill or remove these variables first: signature')).toContain('signature')
   expect(errorText('Failed to fetch')).toContain('connexion')
   const input = document.createElement('input'); input.required = true
   localizeValidation(input); expect(input.validationMessage).toBe('Veuillez renseigner ce champ.')

@@ -15,7 +15,8 @@ export class ProviderError extends Error {
 }
 export const FILE_PREFIX = 'tracker-sync-v1-'
 export class GoogleDriveTransport implements SyncTransport {
-  constructor(private readonly auth: Authorization, private readonly http: typeof fetch = (input, init) => fetch(input, init), private readonly timeoutMs = 20_000) {}
+  constructor(private readonly auth: Authorization, private readonly http: typeof fetch = (input, init) => fetch(input, init), private readonly timeoutMs = 20_000,
+    private readonly prefix = FILE_PREFIX, private readonly protocol = 'tracker-sync-v1') {}
   identity() { const identity = this.auth.identity(); requireValue(identity, 'Connect Google first'); return identity.subject }
   private async call(path: string, options: RequestInit = {}, query: Record<string, string> = {}) {
     requireValue(/^(drive\/v3|upload\/drive\/v3)\//.test(path) && !path.includes('..'))
@@ -40,7 +41,7 @@ export class GoogleDriveTransport implements SyncTransport {
     const files: RemoteFile[] = [], seen = new Set<string>(); let token = ''
     do {
       const page = await (await this.call('drive/v3/files', {}, { spaces: 'appDataFolder', q: 'trashed=false', pageSize: '1000', fields: 'nextPageToken,files(id,name,size)', ...(token ? { pageToken: token } : {}) })).json()
-      files.push(...(page.files ?? []).filter((file: RemoteFile) => file.name?.startsWith(FILE_PREFIX)))
+      files.push(...(page.files ?? []).filter((file: RemoteFile) => file.name?.startsWith(this.prefix)))
       token = page.nextPageToken ?? ''; requireValue(!token || !seen.has(token), 'Drive returned a repeated page'); seen.add(token)
     } while (token)
     return files
@@ -48,7 +49,7 @@ export class GoogleDriveTransport implements SyncTransport {
   async changes(cursor: string): Promise<RemotePage> {
     const page = await (await this.call('drive/v3/changes', {}, { pageToken: cursor, spaces: 'appDataFolder', pageSize: '1000', fields: 'nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,size))' })).json()
     const next = page.nextPageToken ?? page.newStartPageToken; requireValue(typeof next === 'string', 'Drive did not return a durable change cursor')
-    return { files: (page.changes ?? []).filter((item: any) => !item.removed && item.file?.name?.startsWith(FILE_PREFIX)).map((item: any) => item.file), removed: (page.changes ?? []).filter((item: any) => item.removed).map((item: any) => item.fileId), cursor: next, more: Boolean(page.nextPageToken) }
+    return { files: (page.changes ?? []).filter((item: any) => !item.removed && item.file?.name?.startsWith(this.prefix)).map((item: any) => item.file), removed: (page.changes ?? []).filter((item: any) => item.removed).map((item: any) => item.fileId), cursor: next, more: Boolean(page.nextPageToken) }
   }
   async download(id: string) {
     const response = await this.call('drive/v3/files/' + encodeURIComponent(id), {}, { alt: 'media' })
@@ -58,7 +59,7 @@ export class GoogleDriveTransport implements SyncTransport {
     const bytes = new Uint8Array(length); let offset = 0; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length } return bytes
   }
   async upload(batchId: string, bytes: Uint8Array) {
-    const boundary = 'sync-' + crypto.randomUUID(), metadata = JSON.stringify({ name: FILE_PREFIX + batchId, parents: ['appDataFolder'], appProperties: { protocol: 'tracker-sync-v1' } })
+    const boundary = 'sync-' + crypto.randomUUID(), metadata = JSON.stringify({ name: this.prefix + batchId, parents: ['appDataFolder'], appProperties: { protocol: this.protocol } })
     const body = new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`, bytes as BlobPart, `\r\n--${boundary}--\r\n`])
     return (await (await this.call('upload/drive/v3/files', { method: 'POST', body, headers: { 'Content-Type': 'multipart/related; boundary=' + boundary } }, { uploadType: 'multipart', fields: 'id' })).json()).id as string
   }

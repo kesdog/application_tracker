@@ -19,7 +19,11 @@ def test_feature_selection_includes_backend_consumers():
     assert runner.select(['backend/app/application_merge.py'], graph={})[0] == {'applications', 'sync', 'followups', 'activity', 'documents'}
     assert runner.select(['backend/app/secret_store.py'], graph={})[0] == {'auth', 'agent', 'sync'}
     assert runner.select(['backend/app/application_import.py'], graph={})[0] == {'applications', 'documents', 'migrations', 'auth'}
-    assert runner.select(['backend/app/documents.py'], graph={})[0] == {'documents', 'agent', 'interviews', 'auth', 'followups'}
+    assert runner.select(['backend/app/documents.py'], graph={})[0] == {'documents', 'agent', 'interviews', 'auth', 'followups', 'sync', 'system', 'migrations'}
+    assert runner.select(['backend/app/letter_files.py'], graph={})[0] == {'documents', 'agent', 'interviews', 'auth', 'followups', 'sync', 'system', 'migrations'}
+    assert runner.select(['backend/app/motivation_letters.py'], graph={})[0] == {'documents', 'agent', 'auth', 'followups', 'sync', 'system', 'migrations'}
+    for module in ('letter_sync', 'letter_models'):
+        assert runner.select([f'backend/app/sync/{module}.py'], graph={})[0] == {'sync', 'documents', 'auth', 'system', 'migrations', 'followups', 'agent', 'applications'}
     assert runner.select(['backend/app/mail_reviews.py'], graph={})[0] == runner.MAILBOX_CONSUMERS | {'agent'}
     assert runner.select(['backend/app/workspace_routes.py'], graph={})[0] == {'applications', 'documents', 'auth', 'sync', 'migrations'}
     vendor = runner.VENDOR['toolbox']
@@ -94,7 +98,7 @@ def test_mailbox_pipeline_modules_select_their_runtime_consumers():
 def test_frontend_import_graph_tracks_transitive_components_and_raw_assets():
     graph = runner.frontend_dependencies()
     _, front, _ = runner.select(['frontend/src/components/shared/TemplateField.vue'], graph)
-    assert front == {'auth', 'followups', 'shell'}
+    assert front == {'auth', 'followups', 'shell', 'applications', 'sync'}
     _, front, _ = runner.select(['frontend/public/sw.js'], graph)
     assert front == {'notifications'}
 

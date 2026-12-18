@@ -52,6 +52,7 @@ def main():
     signature = subprocess.check_output([str(signer), 'verify', '--verbose', '--print-certs', str(source)], text=True)
     import re
     certificate = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})', signature)
+    oauth_certificate = re.search(r'Signer #1 certificate SHA-1 digest: ([0-9a-f]{40})', signature)
     if not certificate:
         raise ValueError('APK signature verification failed')
     output = ROOT / '.run'
@@ -62,6 +63,7 @@ def main():
     receipt = {**info, 'client': 'android', 'os': 'android', 'architecture': 'universal',
         'package_id': package_id, 'version_code': config['android_version_code'],
         'signed_release': args.release, 'certificate_sha256': certificate.group(1),
+        'oauth_certificate_sha1': oauth_certificate.group(1) if oauth_certificate else None,
         'artifact_sha256': hashlib.sha256(destination.read_bytes()).hexdigest()}
     (output / (prefix + '.build.json')).write_text(json.dumps(receipt, indent=2) + '\n')
     print(f'Verified {destination.name}, package {package_id}, code {config["android_version_code"]}; private signing material is not included.')

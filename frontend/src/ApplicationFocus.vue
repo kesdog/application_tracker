@@ -165,6 +165,7 @@ function onInvalidation(event: Event) {
   if ((event as CustomEvent).detail.topic === 'recipient.updated') return
   const changedId = (event as CustomEvent<{ application_id: string | null }>).detail.application_id
   if (changedId !== props.id) return
+  if ((event as CustomEvent).detail.topic === 'document.updated') { timelineVersion.value++; return }
   void load()
   contentVersion.value++
   timelineVersion.value++
