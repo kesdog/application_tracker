@@ -201,12 +201,17 @@ class SyncEngine:
         The HTTP adapter restricts this capability to the human workspace owner.
         """
         if not self.status()['initialized']:
-            try:
-                self.initialize(label)
-            except SyncError:
-                # Another explicit setup request may have won enrollment.
-                if not self.status()['initialized']:
-                    raise
+            # The phone may have created this account's workspace first.
+            # Reuse account recovery before considering a new workspace.
+            if hasattr(self.transport, 'account_recovery'):
+                self.setup_from_account(label)
+            else:
+                try:
+                    self.initialize(label)
+                except SyncError:
+                    # Another explicit setup request may have won enrollment.
+                    if not self.status()['initialized']:
+                        raise
         result = self.run(manual=True, wait=True)
         if result.get('error') or result.get('recovery_required'):
             raise SyncError(result.get('error') or 'Restore this device before pairing a phone')

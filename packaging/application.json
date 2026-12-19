@@ -1,7 +1,7 @@
 {
-  "version": "0.18.0",
+  "version": "0.19.0",
   "bundle_id": "io.github.kesdog.application-tracker",
   "name": "ApplicationTracker",
   "android_package_id": "com.applicationtracker.phone",
-  "android_version_code": 8
+  "android_version_code": 9
 }

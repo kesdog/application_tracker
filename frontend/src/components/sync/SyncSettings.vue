@@ -45,6 +45,11 @@ function initialize() { return perform(async () => {
   await load()
 }) }
 function run() { return perform(async () => { status.value = await syncClient.run(); await load(); await personal.value?.refresh() }, 'Synchronizing…') }
+function setupAccount() { return perform(async () => {
+  await syncClient.setupAccount(label.value.trim())
+  await load()
+  await personal.value?.refresh()
+}, 'Synchronizing…') }
 function resolve(conflict: SyncConflict) { return perform(async () => {
   if (!confirmed.value[conflict.id]) return
   await syncClient.resolve(conflict, choices.value[conflict.id]!)
@@ -76,6 +81,10 @@ onUnmounted(() => window.removeEventListener('tracker:android-sync-changed', syn
       <p v-if="!isAndroidWorkspace()"><a href="/phone/" target="_blank" rel="noopener">{{ t('Open the independent phone app') }}</a></p>
     </details>
     <p v-if="!driveReady">{{ t("Connect Google with Drive app data permission to enable sync.") }}</p>
+    <div v-if="!isAndroidWorkspace() && status && (!status.initialized || status.recovery_required)">
+      <p>{{ t('Load your existing Google workspace, including files added on your phone.') }}</p>
+      <Button type="button" :disabled="busy || !driveReady || !label.trim()" @click="setupAccount">{{ t('Connect and sync this workspace') }}</Button>
+    </div>
     <p v-if="isAndroidWorkspace() && status && !status.initialized">{{ t('Sign in with Google to load your data and keep it in sync.') }}</p>
     <details v-if="!isAndroidWorkspace() && status && (!status.initialized || status.recovery_required)"><summary>{{ t('Advanced setup and recovery') }}</summary>
     <form @submit.prevent="initialize">

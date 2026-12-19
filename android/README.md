@@ -67,6 +67,13 @@ each launch. **Refresh documents** runs sync and reloads the document library an
 General CV on demand. Both desktop and the full APK need this update for library
 file transfer; existing local records and files are preserved.
 
+The full workspace uses Android's system document picker for CVs, library files,
+letters and recovery uploads. It accepts the formats requested by the current
+upload form, returns only a user-selected content URI, and cancels pending picks
+on activity shutdown. Local file URLs remain disabled. Picker format tests run
+with the full-workspace JVM gate; actual provider selection and upload still need
+a physical-device check.
+
 The separate `full-workspace` project is an experimental host for the existing
 desktop interface and backend. It now includes native Google Drive consent,
 Android Keystore-backed sync keys, and the existing compact encrypted sync

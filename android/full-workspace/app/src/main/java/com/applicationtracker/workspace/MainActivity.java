@@ -47,6 +47,7 @@ public final class MainActivity extends Activity {
     private NativeApiBridge bridge;
     private PyObject entry;
     private AndroidGoogle google;
+    private WorkspaceFilePicker filePicker;
     private volatile boolean destroyed;
 
     @Override public void onCreate(Bundle state) {
@@ -87,6 +88,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (filePicker != null && filePicker.result(requestCode, resultCode, data)) return;
         if (google != null) google.onActivityResult(requestCode, resultCode, data);
     }
 
@@ -99,8 +101,10 @@ public final class MainActivity extends Activity {
         // Respect the frontend viewport so its mobile navigation matches the phone width.
         view.getSettings().setUseWideViewPort(true);
         view.getSettings().setAllowFileAccess(false);
-        view.getSettings().setAllowContentAccess(false);
+        view.getSettings().setAllowContentAccess(true); // System-picked content URIs; file:// stays disabled.
         view.getSettings().setSupportMultipleWindows(false);
+        filePicker = new WorkspaceFilePicker(this);
+        view.setWebChromeClient(filePicker);
         bridge = new NativeApiBridge(executor, entry);
         WebViewCompat.addWebMessageListener(view, "trackerAndroid", Collections.singleton(ORIGIN), bridge);
         view.setWebViewClient(new WebViewClient() {
@@ -187,6 +191,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         destroyed = true;
         if (google != null) google.close();
+        if (filePicker != null) filePicker.close();
         if (bridge != null) bridge.close();
         if (view != null) view.destroy();
         executor.execute(() -> { if (entry != null) entry.callAttr("stop"); });

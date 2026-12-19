@@ -1,8 +1,9 @@
 # Encrypted CV and contact sync
 
 The full desktop and Android workspace automatically synchronize one user's data
-across devices connected to the same Google account. Signing in restores the
-workspace; CVs, contacts and shared templates require no per-device enable step.
+across devices connected to the same Google account. Android sign-in restores the
+workspace; desktop loads it with **Connect and sync this workspace**. CVs,
+contacts and shared templates require no separate category switches.
 Sync checks run at startup and about every 30 seconds while the workspace is
 running, with retries after connection failures. Offline changes are retained.
 **Sync now** remains available for an immediate check. The lightweight phone
@@ -17,6 +18,14 @@ or an expired Google cursor requires discovery; already received files are kept
 locally and are not downloaded again. The Documents page offers **Refresh
 documents** to sync on demand and reload both the library and General CV. It also
 updates when background sync imports a document.
+
+Either device can create the workspace first. On a new desktop, connect the same
+Google account, then use **Connect and sync this workspace** under device sync in
+Settings → Connections. It restores the workspace already created on the phone,
+including its document library and General CV. **Pair phone** also reuses that
+account workspace. Once connected, uploads from either device travel both ways.
+An existing desktop with separate local application records requires a reviewed
+merge before joining a populated cloud workspace; setup preserves those records.
 
 The additional channel includes:
 

@@ -73,6 +73,9 @@ export class SyncClient {
     })
   }
   preparePhone() { return this.call<{ recovery_export: string; status: SyncStatus }>('/pair-phone', { confirm_encrypted_google_storage: true }) }
+  setupAccount(label: string) {
+    return this.call<{ ready: boolean; returning: boolean }>('/setup-account', { label, confirm_encrypted_google_storage: true })
+  }
   startProbe(clientId: string) { return this.call<ProbeChallenge>('/probe/start', { phone_client_id: clientId }) }
   verifyProbe(probe: string, file: string, batch: string) { return this.call<{ verified: boolean }>('/probe/verify', { probe_id: probe, phone_file_id: file, phone_batch_id: batch }) }
   cleanupProbe(probe: string) { return this.call('/probe/cleanup', { probe_id: probe }) }

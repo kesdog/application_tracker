@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.19.0 — Android uploads and existing workspace recovery
+
+- Open Android's native document picker for full-workspace CV, document-library and backup uploads, with supported file-type filters and read access to explicitly selected documents.
+- Add Connect and sync this workspace on desktop to restore an existing Google workspace, including files first uploaded from a phone.
+- Reuse account recovery when pairing a phone from an unenrolled desktop, preserving the existing cloud workspace and refusing unsafe local-data replacement.
+- Refresh both Android preview downloads to version 0.19.0, build 9, with native file-picker unit tests and account-setup regressions.
+
 ## 0.18.0 — Shared document library and background sync
 
 - Synchronize library CVs and motivation letters through their own encrypted channel, including filenames, creation dates, file contents and reviewed deletions.

@@ -22,6 +22,10 @@ class PairPhone(WireModel):
     confirm_encrypted_google_storage: bool
 
 
+class AccountSetup(PairPhone):
+    label: str = Field(default='Desktop', min_length=1, max_length=100)
+
+
 class PersonalSettings(WireModel):
     enabled: bool
 
@@ -102,6 +106,15 @@ def sync_router():
         response.headers['Cache-Control'] = 'no-store'
         try:
             return engine.prepare_phone()
+        except (SyncError, ValueError) as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @router.post('/setup-account')
+    def setup_account(data: AccountSetup, engine=Depends(human)):
+        if not data.confirm_encrypted_google_storage:
+            raise HTTPException(422, 'Confirm storage of compact encrypted files in your Google account')
+        try:
+            return engine.setup_from_account(data.label)
         except (SyncError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from None
 

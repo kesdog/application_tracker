@@ -1,5 +1,5 @@
 """Two real FastAPI lifespans, independent SQLite/auth stores and Drive HTTP APIs."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import time
 
 from fastapi.testclient import TestClient
@@ -60,6 +60,152 @@ def pair(peers):
     assert response.status_code == 200, response.text
     assert run(right)['error'] is None
     return left, right
+
+
+@pytest.mark.parametrize('desktop_join', ['setup-account', 'pair-phone'])
+def test_phone_first_files_reopen_offline_and_continue_on_desktop(http_replicas, tmp_path, desktop_join):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from zipfile import ZipFile
+    from app.android_google_sync import AndroidGoogleDrive
+    from app.authorized_api import AuthorizedRequestError
+    from app.documents import general_resume
+    from app.letter_files import read_upload
+    from tests.support import sample_pdf
+
+    peers, remote = http_replicas
+    desktop, desktop_app = peers[0]
+    phone_secrets = MemorySecrets()
+    phone_root = tmp_path / 'native-phone'
+
+    def phone_http(request):
+        if request.url.host == 'openidconnect.googleapis.com':
+            return httpx.Response(200, json={'sub': 'same-verified-subject', 'email': 'synthetic@example.test'})
+        return remote.request(request)
+
+    @contextmanager
+    def open_phone():
+        native = SimpleNamespace(authorize=lambda interactive: 'test-right', clearToken=lambda token: None)
+        drive = AndroidGoogleDrive(native, transport=httpx.MockTransport(phone_http), secrets_store=phone_secrets)
+        if not remote.offline:
+            drive.connect()
+        app = create_app(Settings(app_data_dir=phone_root, app_port=8004, _env_file=None),
+            sync_transport=drive, sync_store=phone_secrets, google_store=MemorySecrets(), sync_background=False)
+        with TestClient(app, base_url='http://127.0.0.1:8004', headers={'Origin': 'http://127.0.0.1:8004'}) as client:
+            yield client, app
+
+    def upload(client, name, content, kind='CV'):
+        result = client.post('/api/documents', data={'document_type': kind}, files={'file': (name, content)})
+        assert result.status_code == 201, result.text
+        return result.json()
+
+    docx = BytesIO()
+    with ZipFile(docx, 'w') as archive:
+        archive.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Phone DOCX resume</w:t></w:r></w:p></w:body></w:document>')
+    sources = [('resume.txt', b'Phone text resume', 'CV'), ('resume.md', b'# Phone Markdown resume', 'CV'),
+        ('resume.docx', docx.getvalue(), 'CV'), ('resume.pdf', sample_pdf(b'Phone PDF resume'), 'CV'),
+        ('letter.txt', b'Phone text letter', 'COVER_LETTER'), ('letter.pdf', sample_pdf(b'Phone PDF letter'), 'COVER_LETTER')]
+    saved = {}
+    with open_phone() as (phone, phone_app):
+        remote.offline = True
+        item = application(phone, 'Started on phone')
+        parent = '/api/applications/' + item['id']
+        assert phone.post('/api/settings/general-resume', files={'file': ('general.txt', b'Phone General CV')}).status_code == 200
+        for name, content, kind in sources:
+            row = upload(phone, name, content, kind)
+            saved[row['id']] = (row, phone.get('/api/documents/' + row['id'] + '/content').content)
+        attachments = []
+        for kind in ('CV', 'COVER_LETTER'):
+            raw = b'Phone application attachment ' + kind.encode()
+            response = phone.post(parent + '/documents', data={'document_type': kind}, files={'file': (kind + '.txt', raw)})
+            assert response.status_code == 201, response.text
+            attachments.append((response.json()['id'], raw))
+        with pytest.raises(AuthorizedRequestError):
+            phone_app.state.sync.setup_from_account('Phone')
+        assert not phone_app.state.sync.status()['initialized']
+
+    # A new phone runtime must read the persisted files without cloud access.
+    with open_phone() as (phone, phone_app):
+        assert {row['id'] for row in phone.get('/api/documents').json()} == set(saved)
+        for document_id, (_, raw) in saved.items():
+            assert phone.get('/api/documents/' + document_id + '/content').content == raw
+        assert phone.get(parent).json()['company'] == 'Started on phone'
+        assert phone.get('/api/settings/general-resume').json()['filename'] == 'general.txt'
+        remote.offline = False
+        phone_app.state.sync.transport.connect()
+        assert phone_app.state.sync.setup_from_account('Phone') == {'returning': False, 'ready': True}
+        workspace = phone_app.state.sync.status()['workspace_id']
+
+        response = desktop.post('/api/sync/' + desktop_join, json={
+            'confirm_encrypted_google_storage': True, **({'label': 'Desktop'} if desktop_join == 'setup-account' else {})})
+        assert response.status_code == 200, response.text
+        if desktop_join == 'setup-account':
+            assert response.json() == {'returning': True, 'ready': True}
+        assert desktop_app.state.sync.status()['workspace_id'] == workspace
+        assert desktop.get(parent).json()['company'] == 'Started on phone'
+        assert desktop.get('/api/settings/general-resume').json()['filename'] == 'general.txt'
+        assert general_resume(desktop_app.state.settings.app_data_dir)['text'] == 'Phone General CV'
+        for document_id, (metadata, raw) in saved.items():
+            received = next(row for row in desktop.get('/api/documents').json() if row['id'] == document_id)
+            assert {key: received[key] for key in ('id', 'filename', 'type', 'created_at')} == {
+                key: metadata[key] for key in ('id', 'filename', 'type', 'created_at')}
+            downloaded = desktop.get('/api/documents/' + document_id + '/content')
+            assert downloaded.status_code == 200
+            if metadata['type'] == 'COVER_LETTER':
+                assert read_upload(downloaded.content, metadata['filename']) == read_upload(raw, metadata['filename'])
+            else:
+                assert downloaded.content == raw
+        for document_id, raw in attachments:
+            assert desktop.get(parent + '/documents/' + document_id + '/content').content == raw
+
+        # Both devices add a file with the same filename while offline.
+        remote.offline = True
+        phone_new = upload(phone, 'same-name.txt', b'New phone resume')
+        desktop_new = upload(desktop, 'same-name.txt', b'New desktop resume')
+        assert phone.post('/api/settings/general-resume', files={'file': ('updated-general.txt', b'Updated on phone')}).status_code == 200
+        current = desktop.get(parent).json()
+        assert desktop.patch(parent, json={'job_title': 'Continued on desktop', 'expected_revision': current['revision']}).status_code == 200
+        assert run(phone)['error'] and run(desktop)['error']
+        remote.offline = False
+        for client in (phone, desktop, phone):
+            assert run(client)['error'] is None
+        expected = set(saved) | {phone_new['id'], desktop_new['id']}
+        for client in (phone, desktop):
+            assert {row['id'] for row in client.get('/api/documents').json()} == expected
+            assert client.get('/api/documents/' + phone_new['id'] + '/content').content == b'New phone resume'
+            assert client.get('/api/documents/' + desktop_new['id'] + '/content').content == b'New desktop resume'
+            assert client.get('/api/settings/general-resume').json()['filename'] == 'updated-general.txt'
+            assert client.get(parent).json()['job_title'] == 'Continued on desktop'
+        assert general_resume(desktop_app.state.settings.app_data_dir)['text'] == 'Updated on phone'
+        assert phone.delete('/api/documents/' + phone_new['id']).status_code == 204
+        for client in (phone, desktop):
+            assert run(client)['error'] is None
+        assert {row['id'] for row in desktop.get('/api/documents').json()} == expected - {phone_new['id']}
+
+
+def test_account_setup_requires_owner_origin_and_storage_consent(http_replicas):
+    peers, remote = http_replicas
+    client = peers[0][0]
+    body = {'label': 'Desktop', 'confirm_encrypted_google_storage': True}
+    for headers in ({'Authorization': 'Bearer agent'}, {'Origin': 'https://other.invalid'}):
+        assert client.post('/api/sync/setup-account', json=body, headers=headers).status_code == 403
+    assert client.post('/api/sync/setup-account', json={**body, 'confirm_encrypted_google_storage': False}).status_code == 422
+    assert not remote.files
+
+
+def test_phone_workspace_setup_preserves_a_separate_populated_desktop(http_replicas):
+    peers, remote = http_replicas
+    desktop, phone = [peer[0] for peer in peers]
+    phone_record = application(phone, 'Phone workspace')
+    assert phone.post('/api/sync/setup-account', json={'label': 'Phone', 'confirm_encrypted_google_storage': True}).status_code == 200
+    desktop_record = application(desktop, 'Separate desktop workspace')
+    cloud_before = dict(remote.files)
+    response = desktop.post('/api/sync/setup-account', json={'label': 'Desktop', 'confirm_encrypted_google_storage': True})
+    assert response.status_code == 409
+    assert not desktop.get('/api/sync/status').json()['initialized']
+    assert desktop.get('/api/applications/' + desktop_record['id']).json()['company'] == 'Separate desktop workspace'
+    assert phone.get('/api/applications/' + phone_record['id']).json()['company'] == 'Phone workspace'
+    assert remote.files == cloud_before
 
 
 def test_pair_phone_requires_explicit_human_action_and_never_caches_recovery(http_replicas):
