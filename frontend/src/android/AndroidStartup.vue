@@ -40,6 +40,9 @@ async function retry() {
   finally { busy.value = false }
 }
 onMounted(async () => {
+  // The backend owns the persisted workspace and background catch-up worker.
+  // Returning users can open local records before Google/network calls finish.
+  if (readPreference(usedKey) === true) { finish(); return }
   try {
     const account = await call('status', 'GET')
     connected.value = !!account.connected

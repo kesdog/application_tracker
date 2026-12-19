@@ -37,7 +37,6 @@ it('allows a previously used app to open offline', async () => {
 })
 
 it('keeps sync failures visible and retries without another Google sign-in', async () => {
-  localStorage.setItem('application-tracker:android-started:v1', 'true')
   const fetcher = vi.fn().mockResolvedValueOnce(reply({ connected: true }))
     .mockResolvedValueOnce(new Response(JSON.stringify({ detail: 'Reconnect Google', step: 'account_recovery', code: 'authorization' }), { status: 409 }))
     .mockResolvedValueOnce(reply({ ready: true, returning: true }))
@@ -49,5 +48,15 @@ it('keeps sync failures visible and retries without another Google sign-in', asy
   await view.findAll('button').find(button => button.text() === 'Try sync again')!.trigger('click'); await flushPromises()
   expect(fetcher).toHaveBeenLastCalledWith('/api/android/google/setup-sync', { method: 'POST' })
   expect(view.emitted('ready')).toHaveLength(1)
+  view.unmount()
+})
+
+it('opens saved records immediately without waiting for Google or repeating setup', async () => {
+  localStorage.setItem('application-tracker:android-started:v1', 'true')
+  const fetcher = vi.fn(() => new Promise<Response>(() => {}))
+  vi.stubGlobal('fetch', fetcher)
+  const view = mount(AndroidStartup, { global }); await flushPromises()
+  expect(view.emitted('ready')).toHaveLength(1)
+  expect(fetcher).not.toHaveBeenCalled()
   view.unmount()
 })

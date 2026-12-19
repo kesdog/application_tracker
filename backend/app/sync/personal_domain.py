@@ -12,7 +12,7 @@ from fastapi import UploadFile
 
 from app.documents import save_general_resume
 from app.models import (Application, ApplicationDocument, ContactType, DocumentType, FollowUp,
-                        InvalidationEvent, RecipientCandidate)
+                        InvalidationEvent, RecipientCandidate, LibraryDocument)
 from app.sync.personal_projection import CONTACT_FIELDS, RECIPIENT_FIELDS, validate_state
 
 
@@ -49,6 +49,32 @@ def apply_state(session, data_dir, kind, entity_id, state):
         else:
             save_general_resume(Path(data_dir), UploadFile(filename=state['filename'],
                 file=BytesIO(base64.b64decode(state['content_base64'], validate=True))))
+        session.add(InvalidationEvent(topic='documents.updated', application_id=None))
+        return True
+    if kind == 'library_document':
+        row = session.get(LibraryDocument, entity_id)
+        if state['deleted']:
+            if row:
+                session.delete(row)
+        else:
+            from app.documents import extract_evidence
+            from app.letter_files import sanitize
+            raw = base64.b64decode(state['content_base64'], validate=True)
+            document_type = DocumentType(state['type'])
+            if Path(state['filename']).suffix.lower() not in {'.pdf', '.docx', '.txt', '.md'}:
+                raise ValueError('Unsupported synchronized library document format')
+            if document_type == DocumentType.COVER_LETTER:
+                raw = sanitize(raw, state['filename'])
+            evidence = extract_evidence(raw, state['filename'])
+            if evidence['status'] == 'unreadable':
+                raise ValueError('Unreadable synchronized library document')
+            if row is None:
+                row = LibraryDocument(id=entity_id)
+                session.add(row)
+            row.type, row.filename, row.content = document_type, state['filename'], raw
+            row.size_bytes, row.status = len(raw), evidence['status']
+            row.sha256, row.extracted_text, row.truncated = evidence['sha256'], evidence['text'], evidence['truncated']
+            row.created_at = datetime.fromisoformat(state['created_at'].replace('Z', '+00:00')).replace(tzinfo=None)
         session.add(InvalidationEvent(topic='documents.updated', application_id=None))
         return True
     application_id = entity_id if kind == 'application' else state['application_id']

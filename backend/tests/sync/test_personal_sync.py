@@ -48,6 +48,72 @@ def run(*replicas):
         assert result['error'] is None, result
 
 
+def test_library_additions_persist_across_restart_and_sync_only_changes(replicas, monkeypatch):
+    from io import BytesIO
+    from fastapi import UploadFile
+    from app.documents import add_library_document, get_library_document, list_library_documents
+    from app.sync.engine import SyncEngine
+    from app.models import InvalidationEvent
+    from unittest.mock import Mock
+
+    left, right, personal = pair(replicas)
+    library = ObjectStore()
+    left.personal.library_transport = right.personal.library_transport = library
+    resume(left, 'General CV stays separate')
+
+    def upload(replica, text, kind=DocumentType.CV):
+        with Session(replica.engine) as session:
+            return add_library_document(session, kind, UploadFile(filename='resume.txt', file=BytesIO(text))).id
+
+    first = upload(left, b'First library resume')
+    run(left, right)
+    with Session(right.engine) as session:
+        assert get_library_document(session, first, with_content=True).content == b'First library resume'
+        assert list(session.scalars(select(InvalidationEvent).where(InvalidationEvent.topic == 'documents.updated')))
+    # Rebuild the runtime over the saved phone database; offline reads need no transport.
+    restarted = SyncEngine(right.engine, right.transport, right.secrets)
+    restarted.personal = PersonalSync(restarted, right.personal.data_dir, transport=personal, library_transport=library)
+    with Session(restarted.engine) as session:
+        assert [row.id for row in list_library_documents(session)] == [first]
+        assert get_library_document(session, first, with_content=True).content == b'First library resume'
+    assert general_resume(restarted.personal.data_dir)['text'] == 'General CV stays separate'
+
+    second = upload(left, b'New library resume')
+    letter = upload(left, b'Cover letter evidence', DocumentType.COVER_LETTER)
+    run(left)
+    list_files = Mock(wraps=library.list_files)
+    monkeypatch.setattr(library, 'list_files', list_files)
+    downloads = library.downloads
+    cloud_before = dict(library.files)
+    run(restarted)
+    assert not list_files.called
+    assert library.downloads > downloads
+    assert library.files == cloud_before  # Downloading does not re-upload the library.
+    with Session(restarted.engine) as session:
+        assert {row.id for row in list_library_documents(session)} == {first, second, letter}
+        assert get_library_document(session, second, with_content=True).content == b'New library resume'
+        assert get_library_document(session, letter).type == DocumentType.COVER_LETTER
+    wire = b''.join(value for _, value in library.files.values())
+    assert b'New library resume' not in wire and b'resume.txt' not in wire
+    # No library events enter the legacy personal channel.
+    with Session(left.engine) as session:
+        workspace = session.get(SyncWorkspace, 1)
+        key = left._key(workspace)
+        for _, raw in personal.files.values():
+            _, payload = open_extended(raw, key, workspace.workspace_id)
+            assert all(event['kind'] != 'library_document' for event in payload['events'])
+    # An idle catch-up makes no uploads or downloads after its own intents are observed.
+    run(left, restarted)
+    before_downloads, before_files = library.downloads, dict(library.files)
+    run(left, restarted)
+    assert library.downloads == before_downloads and library.files == before_files
+    with Session(left.engine) as session:
+        session.delete(get_library_document(session, first)); session.commit()
+    run(left, restarted)
+    with Session(restarted.engine) as session:
+        assert {row.id for row in list_library_documents(session)} == {second, letter}
+
+
 def test_personal_data_syncs_automatically_and_is_encrypted_before_drive_upload(replicas):
     left, right, private = pair(replicas)
     entity_id = create_application(left, contact_email='private@example.invalid', contact_name='Private Person',

@@ -23,6 +23,7 @@ from app.sync.letter_models import LetterSyncObject, LetterSyncInbox, LetterSync
 from app.sync.models import SyncWorkspace
 from app.sync.personal_domain import _write
 from app.sync.selective_crypto import seal_extended, open_extended
+from app.sync.channel_feed import receive_pages
 
 PREFIX = 'tracker-letters-v1-'
 
@@ -149,7 +150,11 @@ class LetterSync:
     def _receive(self, workspace_id, key):
         with Session(self.engine) as session:
             known = set(session.scalars(select(LetterSyncInbox.file_id)))
-        for file in self.transport.list_files():
+        for files in receive_pages(self.engine, self.transport, 'letters', workspace_id):
+            self._receive_files(files, workspace_id, key, known)
+
+    def _receive_files(self, files, workspace_id, key, known):
+        for file in files:
             if file['id'] in known:
                 continue
             if int(file.get('size') or 0) > 5 * 1024 * 1024:
@@ -168,6 +173,7 @@ class LetterSync:
                 row.uploaded = True
                 session.add(LetterSyncInbox(file_id=file['id'], object_id=row.id, digest=row.digest))
                 session.commit()
+                known.add(file['id'])
 
     def _apply(self):
         with Session(self.engine) as session:

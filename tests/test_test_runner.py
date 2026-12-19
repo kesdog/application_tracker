@@ -22,7 +22,7 @@ def test_feature_selection_includes_backend_consumers():
     assert runner.select(['backend/app/documents.py'], graph={})[0] == {'documents', 'agent', 'interviews', 'auth', 'followups', 'sync', 'system', 'migrations'}
     assert runner.select(['backend/app/letter_files.py'], graph={})[0] == {'documents', 'agent', 'interviews', 'auth', 'followups', 'sync', 'system', 'migrations'}
     assert runner.select(['backend/app/motivation_letters.py'], graph={})[0] == {'documents', 'agent', 'auth', 'followups', 'sync', 'system', 'migrations'}
-    for module in ('letter_sync', 'letter_models'):
+    for module in ('letter_sync', 'letter_models', 'channel_feed'):
         assert runner.select([f'backend/app/sync/{module}.py'], graph={})[0] == {'sync', 'documents', 'auth', 'system', 'migrations', 'followups', 'agent', 'applications'}
     assert runner.select(['backend/app/mail_reviews.py'], graph={})[0] == runner.MAILBOX_CONSUMERS | {'agent'}
     assert runner.select(['backend/app/workspace_routes.py'], graph={})[0] == {'applications', 'documents', 'auth', 'sync', 'migrations'}

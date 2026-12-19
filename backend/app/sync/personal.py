@@ -15,14 +15,17 @@ from app.sync.personal_models import PersonalSyncBatch, PersonalSyncEvent, Perso
 from app.sync.personal_projection import capture
 from app.sync.personal_batches import decode_batch, prepare_batches
 from app.sync.selective_crypto import MAX_ENVELOPE_BYTES
+from app.sync.channel_feed import receive_pages
 
 PREFIX = 'tracker-personal-v2-'
+LIBRARY_PREFIX = 'tracker-library-v1-'
 
 
 class PersonalSync:
-    def __init__(self, compact, data_dir, *, transport=None, automatic=True):
+    def __init__(self, compact, data_dir, *, transport=None, library_transport=None, automatic=True):
         self.compact, self.engine, self.data_dir = compact, compact.engine, data_dir
         self.transport = transport
+        self.library_transport = library_transport or transport
         self.automatic = automatic
         self.lock = threading.RLock()
         self.running = False
@@ -73,15 +76,19 @@ class PersonalSync:
                 merge_records(session, self.data_dir, workspace_id)
             session.commit()
 
-    def _receive(self, workspace_id, key):
+    def _receive(self, workspace_id, key, transport, channel):
         with Session(self.engine) as session:
             known = set(session.scalars(select(PersonalSyncInbox.file_id)))
-        for file in self.transport.list_files():
+        for files in receive_pages(self.engine, transport, channel, workspace_id):
+            self._receive_files(files, workspace_id, key, transport, known)
+
+    def _receive_files(self, files, workspace_id, key, transport, known):
+        for file in files:
             if file['id'] in known:
                 continue
             if int(file.get('size') or 0) > MAX_ENVELOPE_BYTES:
                 raise ValueError('The encrypted personal sync bundle exceeds its size limit')
-            value = self.transport.download(file['id'])
+            value = transport.download(file['id'])
             # Unrelated workspaces can share this app-data folder.
             import json
             raw_header = json.loads(value).get('header', {})
@@ -112,6 +119,7 @@ class PersonalSync:
                 elif seen.digest != digest:
                     raise ValueError('A personal sync object changed')
                 session.commit()
+                known.add(file['id'])
 
     def run(self):
         if not self.status()['enabled']:
@@ -127,19 +135,26 @@ class PersonalSync:
                 if self.transport is None:
                     self.transport = self.compact.transport.scoped(
                         prefix=PREFIX, protocol='tracker-personal-v2')
+                if self.library_transport is None:
+                    self.library_transport = self.compact.transport.scoped(
+                        prefix=LIBRARY_PREFIX, protocol='tracker-library-v1')
+                if self.transport.identity() != self.compact.transport.identity() or self.library_transport.identity() != self.compact.transport.identity():
+                    raise ValueError('The connected Google account does not match this workspace')
                 self._capture(workspace_id, key)
-                self._receive(workspace_id, key)
+                self._receive(workspace_id, key, self.transport, 'personal')
+                self._receive(workspace_id, key, self.library_transport, 'library')
                 self._capture(workspace_id, key, merge=True)
                 prepare_batches(self.engine, workspace_id, key)
                 while True:
                     # Do not load every pending CV into memory at once.
                     with Session(self.engine) as session:
-                        pending = session.execute(select(PersonalSyncBatch.batch_id, PersonalSyncBatch.ciphertext)
+                        pending = session.execute(select(PersonalSyncBatch.batch_id, PersonalSyncBatch.ciphertext, PersonalSyncBatch.channel)
                             .where(PersonalSyncBatch.uploaded.is_(False)).limit(1)).first()
                     if pending is None:
                         break
-                    batch_id, value = pending
-                    self.transport.upload_immutable(batch_id, value)
+                    batch_id, value, channel = pending
+                    transport = self.library_transport if channel == 'library' else self.transport
+                    transport.upload_immutable(batch_id, value)
                     with Session(self.engine) as session:
                         session.get(PersonalSyncBatch, batch_id).uploaded = True
                         session.execute(update(PersonalSyncEvent).where(PersonalSyncEvent.batch_id == batch_id).values(uploaded=True))

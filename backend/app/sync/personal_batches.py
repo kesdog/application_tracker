@@ -22,7 +22,10 @@ def prepare_batches(engine, workspace_id, key):
             groups, group, size = [], [], 0
             for row in rows:
                 length = len(canonical(row.payload))
-                if group and size + length > 65536:
+                # Older clients must never receive newly supported library events
+                # in their existing personal-data channel.
+                library = row.payload['kind'] == 'library_document'
+                if group and (size + length > 65536 or library != (group[0].payload['kind'] == 'library_document')):
                     groups.append(group); group, size = [], 0
                 group.append(row); size += length
             if group:
@@ -31,7 +34,8 @@ def prepare_batches(engine, workspace_id, key):
                 batch_id = str(uuid4())
                 value = seal_extended(workspace_id, batch_id, batch_id, 'bundle', {},
                     {'events': [row.payload for row in group]}, key)
-                session.add(PersonalSyncBatch(batch_id=batch_id, ciphertext=value, uploaded=False))
+                channel = 'library' if group[0].payload['kind'] == 'library_document' else 'personal'
+                session.add(PersonalSyncBatch(batch_id=batch_id, ciphertext=value, uploaded=False, channel=channel))
                 session.execute(update(PersonalSyncEvent).where(PersonalSyncEvent.event_id.in_(
                     [row.event_id for row in group])).values(batch_id=batch_id))
             session.flush()

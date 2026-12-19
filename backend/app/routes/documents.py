@@ -78,7 +78,9 @@ def create_router(application: FastAPI, settings: Settings) -> APIRouter:
                       dependencies=[Depends(human_document_access)])
     def upload_library_document(document_type: DocumentType = Form(), file: UploadFile = File(),
                                 session: Session = Depends(get_session)):
-        return documents.add_library_document(session, document_type, file)
+        item = documents.add_library_document(session, document_type, file)
+        invalidation.publish(session, 'documents.updated', None)
+        return item
 
     @routes.get('/api/documents/{document_id}/content', dependencies=[Depends(human_document_access)])
     def download_library_document(document_id: str, session: Session = Depends(get_session)):
@@ -92,6 +94,7 @@ def create_router(application: FastAPI, settings: Settings) -> APIRouter:
     def remove_library_document(document_id: str, session: Session = Depends(get_session)):
         session.delete(documents.get_library_document(session, document_id))
         session.commit()
+        invalidation.publish(session, 'documents.updated', None)
         return Response(status_code=204)
 
     @routes.get('/api/settings/general-resume')

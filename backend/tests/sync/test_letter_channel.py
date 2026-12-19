@@ -96,7 +96,7 @@ def test_remote_letters_wait_for_their_parent_and_tampering_preserves_data(repli
     file_id = next(iter(cloud.files))
     name, raw = cloud.files[file_id]
     value = json.loads(raw); value['header']['entity_id'] = str(uuid4())
-    cloud.files[str(uuid4())] = (name, json.dumps(value).encode())
+    cloud.upload_immutable(name, json.dumps(value).encode())
     assert right.run(manual=True)['error']
     with Session(right.engine) as session:
         assert session.get(ApplicationDocument, document_id)

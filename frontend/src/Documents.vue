@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import Button from 'primevue/button'
 import GeneralResume from './components/settings/GeneralResume.vue'
 import { t, errorText, intlLocale } from './i18n'
 import { listLibraryDocuments, uploadLibraryDocument, deleteLibraryDocument, libraryDocumentContentUrl, type DocumentType, type LibraryDocument } from './api'
+import { syncClient } from './syncClient'
 
 const rows = ref<LibraryDocument[]>([])
 const kind = ref<DocumentType>('CV')
@@ -16,6 +17,29 @@ const loading = ref(true)
 const loadFailed = ref(false)
 const error = ref('')
 const notice = ref('')
+const refreshing = ref(false)
+const generalResume = ref<InstanceType<typeof GeneralResume> | null>(null)
+
+async function refresh() {
+  if (busy.value || refreshing.value) return
+  refreshing.value = true; notice.value = ''
+  let syncError = ''
+  try {
+    const status = await syncClient.status()
+    if (status.initialized) {
+      const result = await syncClient.run()
+      if (result.error) throw new Error(result.error)
+    }
+  } catch (reason) { syncError = reason instanceof Error ? reason.message : t('Sync failed.') }
+  try {
+    await Promise.all([load(), generalResume.value?.refresh()])
+    if (syncError) error.value = syncError
+  } finally { refreshing.value = false }
+}
+
+function changed(event: Event) {
+  if (!busy.value && !refreshing.value && !loading.value && (event as CustomEvent).detail?.topic === 'documents.updated') void load()
+}
 
 async function load() {
   loading.value = true
@@ -34,7 +58,7 @@ function chooseFile(event: Event) {
 }
 
 async function upload() {
-  if (busy.value || !file.value) return
+  if (busy.value || refreshing.value || !file.value) return
   busy.value = true; error.value = ''; notice.value = ''; pendingRemoval.value = null
   try {
     const row = await uploadLibraryDocument(kind.value, file.value)
@@ -48,7 +72,7 @@ async function upload() {
 }
 
 async function remove(row: LibraryDocument) {
-  if (busy.value || pendingRemoval.value !== row.id) return
+  if (busy.value || refreshing.value || pendingRemoval.value !== row.id) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
     await deleteLibraryDocument(row.id)
@@ -65,16 +89,18 @@ function sizeLabel(bytes: number) {
     .format(mb ? bytes / (1024 * 1024) : Math.max(0.1, bytes / 1024)) })
 }
 
-onMounted(load)
+onMounted(() => { void load(); window.addEventListener('tracker:invalidate', changed) })
+onUnmounted(() => window.removeEventListener('tracker:invalidate', changed))
 </script>
 
 <template>
   <section class="documents-page" aria-labelledby="documents-heading">
     <h2 id="documents-heading" class="sr-only">{{ t('Documents') }}</h2>
+    <div class="documents-toolbar"><Button type="button" severity="secondary" icon="pi pi-refresh" :label="t('Refresh documents')" :loading="refreshing" :disabled="busy || loading || refreshing" @click="refresh" /></div>
 
     <section class="document-panel" aria-labelledby="general-cv-heading">
       <h3 id="general-cv-heading"><i class="pi pi-id-card heading-icon" aria-hidden="true" />{{ t('General CV') }}</h3>
-      <GeneralResume />
+      <GeneralResume ref="generalResume" />
     </section>
 
     <section class="document-panel" aria-labelledby="library-heading" :aria-busy="loading">
@@ -83,18 +109,18 @@ onMounted(load)
           <h3 id="library-heading">{{ t('Document library') }}</h3>
           <span v-if="rows.length" class="file-count">{{ rows.length }}</span>
         </div>
-        <Button type="button" size="small" icon="pi pi-plus" :label="t('Add a file')" :aria-expanded="addingFile" aria-controls="library-upload" :disabled="busy" @click="addingFile = !addingFile" />
+        <Button type="button" size="small" icon="pi pi-plus" :label="t('Add a file')" :aria-expanded="addingFile" aria-controls="library-upload" :disabled="busy || refreshing" @click="addingFile = !addingFile" />
       </div>
       <form v-show="addingFile" id="library-upload" class="upload-panel" @submit.prevent="upload">
           <p class="hint" id="upload-formats">{{ kind === 'COVER_LETTER' ? t('Motivation letters: PDF or UTF-8 TXT, up to 2 MiB. PDFs need readable text and are rebuilt without active content or the original layout. Image-only PDFs are not supported.') : t('PDF, DOCX, UTF-8 text or Markdown. Maximum 20 MiB per file.') }}</p>
           <div class="upload-fields">
             <label>{{ t('Document type') }}
-              <select v-model="kind" :disabled="busy || loading"><option value="CV">{{ t('Resume or CV') }}</option><option value="COVER_LETTER">{{ t('Motivation letter') }}</option></select>
+              <select v-model="kind" :disabled="busy || loading || refreshing"><option value="CV">{{ t('Resume or CV') }}</option><option value="COVER_LETTER">{{ t('Motivation letter') }}</option></select>
             </label>
             <label>{{ t('Upload file') }}
-              <input ref="input" type="file" :accept="kind === 'COVER_LETTER' ? '.pdf,.txt' : '.pdf,.docx,.txt,.md'" aria-describedby="upload-formats" :disabled="busy || loading" @change="chooseFile" />
+              <input ref="input" type="file" :accept="kind === 'COVER_LETTER' ? '.pdf,.txt' : '.pdf,.docx,.txt,.md'" aria-describedby="upload-formats" :disabled="busy || loading || refreshing" @change="chooseFile" />
             </label>
-            <Button type="submit" icon="pi pi-upload" :loading="busy && !pendingRemoval" :disabled="busy || loading || loadFailed || !file" :label="t('Upload document')" />
+            <Button type="submit" icon="pi pi-upload" :loading="busy && !pendingRemoval" :disabled="busy || loading || refreshing || loadFailed || !file" :label="t('Upload document')" />
           </div>
       </form>
       <p v-if="error" class="at-message error" role="alert">{{ errorText(error) }}</p>
@@ -118,7 +144,7 @@ onMounted(load)
             </div>
             <div class="file-actions">
               <a :href="libraryDocumentContentUrl(row.id)" :download="row.filename" :aria-label="t('Download {p0}', { p0: row.filename })"><i class="pi pi-download" aria-hidden="true" />{{ t('Download') }}</a>
-              <Button type="button" severity="secondary" text size="small" icon="pi pi-trash" :label="t('Remove')" :disabled="busy" :aria-label="t('Remove {p0}', { p0: row.filename })" @click="pendingRemoval = row.id" />
+              <Button type="button" severity="secondary" text size="small" icon="pi pi-trash" :label="t('Remove')" :disabled="busy || refreshing" :aria-label="t('Remove {p0}', { p0: row.filename })" @click="pendingRemoval = row.id" />
             </div>
           </div>
           <div v-if="pendingRemoval === row.id" class="remove-confirm">
@@ -134,6 +160,7 @@ onMounted(load)
 
 <style scoped>
 .documents-page { max-width:68rem; }
+.documents-toolbar { display:flex; justify-content:flex-end; margin-bottom:12px; }
 .documents-page > h2 { margin:0 0 16px; }
 .document-panel { padding:24px; margin-bottom:24px; border:1px solid var(--at-border); border-radius:12px; background:var(--at-surface); }
 .hint { color: var(--at-text-muted); font-size: .875rem; line-height: 1.5; }

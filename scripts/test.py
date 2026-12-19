@@ -33,6 +33,7 @@ BACKEND_ROUTE_CONSUMERS = {
 # Shared persistence, application services/schemas, startup and configuration
 # affect all backend features. Smaller modules list their consumers explicitly.
 BACKEND_MODULES = {
+    'channel_feed': {'sync', 'documents', 'auth', 'system', 'migrations', 'followups', 'agent', 'applications'},
     'template_sync': {'sync', 'documents', 'followups', 'auth', 'system', 'migrations', 'agent', 'applications'},
     'resume_storage': {'documents', 'sync', 'auth', 'system'},
     'contact_autofill': {'applications', 'sync', 'auth'},

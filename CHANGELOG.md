@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.18.0 — Shared document library and background sync
+
+- Synchronize library CVs and motivation letters through their own encrypted channel, including filenames, creation dates, file contents and reviewed deletions.
+- Automatically share CVs, contacts, follow-up templates and motivation-letter templates between full workspaces connected to the same Google account.
+- Persist Drive change-feed cursors for personal data, library files and letters to fetch subsequent changes without repeatedly rediscovering cloud files.
+- Open the saved Android workspace immediately and catch up in the background, including offline startup.
+- Refresh the document library and General CV after imports, with a manual Refresh documents action for immediate sync.
+- Refresh both Android preview downloads to version 0.18.0, build 8.
+
 ## 0.17.0 — Motivation letters and encrypted phone sync
 
 - Add optional motivation-letter templates, a variable editor, reviewed AI generation, versioned PDF/TXT attachments and REST/MCP agent support.

@@ -9,6 +9,15 @@ running, with retries after connection failures. Offline changes are retained.
 client synchronizes compact application state and motivation letters through a
 separate encrypted channel; see [motivation letters](MOTIVATION_LETTERS.md).
 
+After the first setup, the full Android workspace opens its saved local database
+immediately, including when offline. Startup catch-up runs in the background.
+Personal data, library files and letters each save a Drive change-feed position
+in that database, so reopening requests subsequent changes. A first connection
+or an expired Google cursor requires discovery; already received files are kept
+locally and are not downloaded again. The Documents page offers **Refresh
+documents** to sync on demand and reload both the library and General CV. It also
+updates when background sync imports a document.
+
 The additional channel includes:
 
 - Follow-up subject/body and motivation-letter templates, including their literal
@@ -16,6 +25,11 @@ The additional channel includes:
   Signature, language, tone and drafting instructions travel with the templates.
   The full mobile editors resolve variables from the selected application.
 - The General CV, including its original file and filename.
+- Document library CVs and motivation letters, including their original filenames,
+  creation dates and file contents. Additions and reviewed deletions sync without
+  requiring an application. Library events have their own encrypted channel,
+  which older clients ignore. Update both desktop and the full APK to transfer
+  these files.
 - CV files attached to active applications, including web references. Local disk
   references outside the workspace are not uploaded. The existing 20 MiB file
   limit applies.

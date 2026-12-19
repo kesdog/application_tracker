@@ -13,6 +13,7 @@ const loading = ref(true)
 const error = ref('')
 const notice = ref('')
 async function load() {
+  error.value = ''
   try { resume.value = await getGeneralResume() }
   catch (reason) { error.value = reason instanceof Error ? reason.message : t('Unable to load the general CV.') }
   finally { loading.value = false }
@@ -46,6 +47,7 @@ function closeEditor() {
 function changed(event: Event) {
   if (!busy.value && !editing.value && (event as CustomEvent).detail?.topic === 'documents.updated') void load()
 }
+defineExpose({ refresh: () => !busy.value && !editing.value ? load() : Promise.resolve() })
 onMounted(() => { void load(); window.addEventListener('tracker:invalidate', changed) })
 onUnmounted(() => window.removeEventListener('tracker:invalidate', changed))
 </script>

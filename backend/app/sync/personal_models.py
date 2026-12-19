@@ -5,6 +5,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models import Base
 
 
+class SyncChannelCursor(Base):
+    __tablename__ = 'sync_channel_cursors'
+    channel: Mapped[str] = mapped_column(String(40), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(String(36))
+    cursor: Mapped[str] = mapped_column(String(2048))
+
+
 class PersonalSyncSettings(Base):
     __tablename__ = 'personal_sync_settings'
     __table_args__ = (CheckConstraint('id = 1', name='single_personal_sync_settings'),)
@@ -41,6 +48,7 @@ class PersonalSyncBatch(Base):
     batch_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
     uploaded: Mapped[bool] = mapped_column(default=False, index=True)
+    channel: Mapped[str] = mapped_column(String(20), default='personal')
 
 
 class PersonalSyncInbox(Base):

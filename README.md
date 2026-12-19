@@ -1,6 +1,6 @@
 # Application Tracker
 
-Version **0.17.0** adds motivation-letter editing, PDF/TXT attachments, encrypted phone letter sync and CV/contact synchronization. Download the Android APKs and read the variant descriptions in [apks/README.md](apks/README.md).
+Version **0.18.0** adds encrypted document-library sync, automatic sharing of CVs, contacts and templates, and faster Android startup with background catch-up. Download the Android APKs and read the variant descriptions in [apks/README.md](apks/README.md).
 
 Version **0.14.1** improves mailbox matching and sent-mail reconciliation, adds durable recipient investigations, and introduces a reusable document library for reviewed AI tailoring. Application lists, filters, navigation and phone layouts have also been refined. See [CHANGELOG.md](CHANGELOG.md), [docs/MAIL_SYNC.md](docs/MAIL_SYNC.md) and [docs/RECIPIENT_RESEARCH.md](docs/RECIPIENT_RESEARCH.md) for details.
 
@@ -127,7 +127,7 @@ Relative data paths resolve against the project root, regardless of the terminal
 `GET /api/health` checks the live database connection and returns:
 
 ```json
-{"status":"ok","version":"0.17.0","database":"connected"}
+{"status":"ok","version":"0.18.0","database":"connected"}
 ```
 
 It returns HTTP 503 if the database query fails. The Settings page checks on load and when **Check again** is clicked, with a five-second timeout. It clears stale version/database values on a failed check. Continuous polling is not part of this release.
@@ -407,7 +407,7 @@ Manual checks:
 3. Create and update an application through the agent REST path or MCP while the Applications page remains open. Confirm its table updates without a browser reload.
 4. Regenerate the token; confirm the previous token receives HTTP 401 or an MCP tool error immediately.
 5. Confirm an agent delete operation is unavailable, and the Settings page never shows the old token again.
-6. Expand **System status** and confirm backend version **0.17.0** and **SQLite · Connected**.
+6. Expand **System status** and confirm backend version **0.18.0** and **SQLite · Connected**.
 
 The 0.9 agent-token flow remains available but has not been activated in the user's database. The Python test client emits one upstream deprecation warning from Starlette; tests pass.
 

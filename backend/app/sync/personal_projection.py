@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import load_only
 
 from app.documents import MAX_UPLOAD_BYTES, _clean_filename
-from app.models import Application, ApplicationDocument, FollowUp, RecipientCandidate, DocumentType
+from app.models import Application, ApplicationDocument, FollowUp, RecipientCandidate, DocumentType, LibraryDocument
 from app.sync.crypto import canonical
 from app.sync.extended_projection import extended_projection, general_resume_projection
 from app.sync.schemas import WireModel
@@ -25,7 +25,7 @@ CANDIDATE_FIELDS = {'name', 'email', 'emails', 'phone', 'phone_number', 'role', 
     'purpose', 'personal_ownership', 'source_region', 'source_sector', 'source_observations', 'vacancy_evidence',
     'vacancy_responsibility', 'recruitment_instructions_confirmed', 'identity_warning', 'identity_required',
     'extraction_quality', 'cache_stale', 'search_provenance'}
-KINDS = {'application', 'followup', 'recipient_candidate', 'general_resume', 'document', 'templates'}
+KINDS = {'application', 'followup', 'recipient_candidate', 'general_resume', 'document', 'library_document', 'templates'}
 
 
 class ContactState(WireModel):
@@ -80,7 +80,13 @@ class CVState(WireModel):
         return self
 
 
+class LibraryState(CVState):
+    type: str = Field(pattern='^(CV|COVER_LETTER)$')
+    created_at: datetime
+
+
 STATES = {'templates': TemplateState, 'application': ContactState, 'recipient_candidate': CandidateState,
+          'library_document': LibraryState,
           'document': CVState, 'general_resume': CVState, 'followup': RecipientState}
 FIELD_ADAPTERS = {kind: {name: TypeAdapter(field.rebuild_annotation()) for name, field in model.model_fields.items()}
                   for kind, model in STATES.items()}
@@ -92,6 +98,9 @@ def validate_state(kind, state):
     result = STATES[kind].model_validate(state).model_dump(mode='json')
     if kind == 'document' and not result['application_id']:
         raise ValueError('An application CV requires its application')
+    if kind == 'library_document' and (result['application_id'] or result['external_reference']
+            or (not result['deleted'] and not result['content_base64'])):
+        raise ValueError('A library document requires local file contents and no application')
     if kind == 'general_resume' and not result['deleted'] and not result['content_base64']:
         raise ValueError('The General CV requires its file contents')
     if kind == 'general_resume' and not result['deleted']:
@@ -137,6 +146,11 @@ def capture(session, data_dir, workspace_id):
     general = general_resume_projection(data_dir)
     if general:
         result['general_resume:' + resume_id(workspace_id)] = validate_state('general_resume', {**general[0], **general[1]})
+    for row in session.scalars(select(LibraryDocument)):
+        result['library_document:' + row.id] = validate_state('library_document', {
+            'type': row.type.value, 'filename': row.filename,
+            'created_at': row.created_at.isoformat(),
+            'content_base64': base64.b64encode(row.content).decode('ascii')})
     for row in session.scalars(select(ApplicationDocument).where(ApplicationDocument.type == DocumentType.CV)):
         if row.application_id not in ids:
             continue

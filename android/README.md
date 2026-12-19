@@ -60,6 +60,13 @@ compact clients ignore it. Imported candidates remain reviewable suggestions,
 and message approval stays local. See [personal sync](../docs/PERSONAL_SYNC.md)
 for the scope, account recovery and conflict behavior.
 
+The full workspace also syncs document library CVs and motivation letters. After
+initial setup, Android opens its locally saved workspace immediately and catches
+up in the background. Durable Drive cursors avoid repeating full discovery on
+each launch. **Refresh documents** runs sync and reloads the document library and
+General CV on demand. Both desktop and the full APK need this update for library
+file transfer; existing local records and files are preserved.
+
 The separate `full-workspace` project is an experimental host for the existing
 desktop interface and backend. It now includes native Google Drive consent,
 Android Keystore-backed sync keys, and the existing compact encrypted sync
